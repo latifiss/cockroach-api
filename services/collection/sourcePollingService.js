@@ -232,7 +232,7 @@ async function processIntelligenceQueue() {
   lastBatchCompletedAt = new Date();
   scheduleMetricsPublish();
 
-  logger.info('Incremental intelligence batch completed', {
+  logger.info('🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁\n✅ INCREMENTAL INTELLIGENCE BATCH COMPLETED\n🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁', {
     queuedArticles: queuedIds.length,
     candidateArticles: articles.length,
     clusters: persistence.attempted,
