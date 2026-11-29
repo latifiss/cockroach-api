@@ -1,0 +1,513 @@
+const { sourceRegistry } = require('./index');
+const { executeSource } = require('./collectionOrchestrator');
+const { normalizeArticle, deduplicateCanonicalArticles } = require('../articles/canonicalArticle');
+const { scoreArticlesRelevance } = require('../../utils/articleRelevance');
+const { persistLatestArticles } = require('../articles/latestPersistence');
+const { transitionSourceHealth } = require('../operations/sourceHealth');
+const SourceHealth = require('../../models/sourceHealth.model');
+const Latest = require('../../models/latest.model');
+const News = require('../../models/news.model');
+const { clusterNewsArticles } = require('../../utils/newsCluster');
+const { persistNewsClustersIncremental } = require('../articles/newsPersistence');
+const { updateNewsCache } = require('../../controllers/news/feed.controller');
+const { loadRuntimeConfig } = require('../../config/runtime');
+const { createLogger } = require('../../utils/logger');
+const { randomUUID } = require('crypto');
+const SchedulerLease = require('../../models/schedulerLease.model');
+const { withMongoPersistence, getMongoPersistenceStatus } = require('../../utils/mongoPersistenceLimiter');
+const {
+  findQueuedAndRecentArticles,
+  findRecentlyIngestedArticles,
+} = require('../articles/latestIntelligenceQueries');
+const { createIntelligenceArticleQueue } = require('./intelligenceArticleQueue');
+
+const logger = createLogger();
+const POLL_INTERVAL_MS = Math.max(30000, Number.parseInt(process.env.SOURCE_POLL_INTERVAL_MS, 10) || 5 * 60 * 1000);
+const SOURCE_POLL_CONCURRENCY = Math.max(1, Number.parseInt(process.env.SOURCE_POLL_CONCURRENCY, 10) || 6);
+const INTELLIGENCE_DEBOUNCE_MS = Math.max(1000, Number.parseInt(process.env.INTELLIGENCE_DEBOUNCE_MS, 10) || 10000);
+const INTELLIGENCE_LOOKBACK_HOURS = Math.max(1, Number.parseInt(process.env.INTELLIGENCE_LOOKBACK_HOURS, 10) || 6);
+const INTELLIGENCE_ARTICLE_LIMIT = Math.max(100, Number.parseInt(process.env.INTELLIGENCE_ARTICLE_LIMIT, 10) || 1000);
+const SOURCE_POLLING_LEASE_ID = 'news-source-polling';
+const SOURCE_POLLING_LEASE_DURATION_MS = 2 * 60 * 1000;
+const SOURCE_POLLING_LEASE_RENEWAL_MS = 30 * 1000;
+const sourcePollingOwner = `${process.pid}:${randomUUID()}`;
+let started = false;
+let stopped = false;
+let intelligenceTimer = null;
+let intelligenceQueue = Promise.resolve();
+const pendingArticleIds = createIntelligenceArticleQueue();
+let retryArticleIds = [];
+let activePolls = 0;
+let recoveryRetryTimer = null;
+let sourcePollingLeaseTimer = null;
+let metricsPublishTimer = null;
+let intelligenceStage = 'idle';
+let lastQueueTriggeredAt = null;
+let lastBatchStartedAt = null;
+let lastBatchCompletedAt = null;
+let lastBatchFailedAt = null;
+let lastBatchError = null;
+const sourcePollingTimers = new Map();
+const inFlightSources = new Set();
+const sourcePollQueue = [];
+const queuedSources = new Set();
+
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function getPollingMetrics() {
+  return {
+    activePolls,
+    inFlightSources: [...inFlightSources],
+    pendingIntelligenceArticles: pendingArticleIds.size,
+    mongoPersistence: getMongoPersistenceStatus(),
+    intelligenceStage,
+    lastQueueTriggeredAt,
+    lastBatchStartedAt,
+    lastBatchCompletedAt,
+    lastBatchFailedAt,
+    lastBatchError,
+    metricsUpdatedAt: new Date(),
+  };
+}
+
+function scheduleMetricsPublish() {
+  if (metricsPublishTimer || stopped || !started) return;
+  metricsPublishTimer = setTimeout(async () => {
+    metricsPublishTimer = null;
+    try {
+      await SchedulerLease.updateOne(
+        { _id: SOURCE_POLLING_LEASE_ID, owner: sourcePollingOwner, lease_until: { $gt: new Date() } },
+        { $set: { polling_metrics: getPollingMetrics() } }
+      );
+    } catch (error) {
+      logger.error('Source polling metrics publish failed', { error });
+    }
+  }, 250);
+  metricsPublishTimer.unref?.();
+}
+
+function sourceOutcome(source, result) {
+  return {
+    sourceId: source.id,
+    sourceName: source.name,
+    domain_url: source.domain_url,
+    source_category: source.source_category,
+    status: result.status,
+    completedAt: result.completedAt,
+    durationMs: result.durationMs,
+    articleCount: result.articleCount,
+    error: result.error,
+  };
+}
+
+async function persistSourceHealth(source, result, newArticleCount = 0) {
+  return withMongoPersistence(async () => {
+    const previous = await SourceHealth.findOne({ source_id: source.id }).lean();
+    const health = transitionSourceHealth(previous || {}, sourceOutcome(source, result), source.name);
+    await SourceHealth.updateOne(
+      { source_id: source.id },
+      {
+        $set: {
+          ...health,
+          last_new_article_count: newArticleCount,
+          poll_interval_ms: POLL_INTERVAL_MS,
+          next_fetch_at: new Date(Date.now() + POLL_INTERVAL_MS),
+        },
+      },
+      { upsert: true }
+    );
+  });
+}
+
+function scheduleIntelligence(articleIds) {
+  const added = pendingArticleIds.add(articleIds);
+  if (added) {
+    lastQueueTriggeredAt = new Date();
+    logger.debug('Intelligence articles queued', {
+      added,
+      pending: pendingArticleIds.size,
+    });
+    scheduleMetricsPublish();
+  }
+  if (intelligenceTimer || stopped) return;
+  intelligenceTimer = setTimeout(() => {
+    intelligenceTimer = null;
+    intelligenceQueue = intelligenceQueue
+      .then(processIntelligenceQueue)
+      .catch((error) => {
+        pendingArticleIds.add(retryArticleIds);
+        retryArticleIds = [];
+        intelligenceStage = 'error';
+        lastBatchFailedAt = new Date();
+        lastBatchError = error.message;
+        scheduleMetricsPublish();
+        logger.error('Incremental intelligence processing failed; articles returned to the queue', {
+          error,
+          requeued: pendingArticleIds.size,
+        });
+        if (!stopped && pendingArticleIds.size) {
+          setTimeout(() => scheduleIntelligence([]), 30000).unref?.();
+        }
+      });
+  }, INTELLIGENCE_DEBOUNCE_MS);
+}
+
+async function processIntelligenceQueue() {
+  if (stopped || pendingArticleIds.size === 0) return;
+  const queuedIds = pendingArticleIds.take();
+  retryArticleIds = queuedIds;
+  intelligenceStage = 'loading_articles';
+  lastBatchStartedAt = new Date();
+  lastBatchError = null;
+  logger.info('🧠 Incremental intelligence batch started', {
+    queuedArticles: queuedIds.length,
+    pendingAfterDequeue: pendingArticleIds.size,
+    lookbackHours: INTELLIGENCE_LOOKBACK_HOURS,
+  });
+  scheduleMetricsPublish();
+  const cutoff = new Date(Date.now() - INTELLIGENCE_LOOKBACK_HOURS * 60 * 60 * 1000);
+  const [queuedArticles, recentArticles] = await findQueuedAndRecentArticles(Latest, {
+    queuedIds,
+    cutoff,
+    limit: INTELLIGENCE_ARTICLE_LIMIT,
+    logger,
+  });
+
+  const articlesById = new Map();
+  for (const article of [...queuedArticles, ...recentArticles]) {
+    if (!article?.article_id || !article?.title) continue;
+    articlesById.set(String(article.article_id), {
+      ...article,
+      meta: article.meta || article.meta_description || '',
+      relevance_score: article.relevance_score ?? 1,
+      isFirstParty: false,
+      isBreaking: false,
+      has_image: Boolean(article.has_image || article.image_url),
+      source_link: article.source_link || article.canonical_url || article.link || '',
+    });
+  }
+
+  const articles = [...articlesById.values()];
+  logger.debug('Intelligence articles loaded', {
+    queuedArticles: queuedIds.length,
+    queuedFound: queuedArticles.length,
+    recentFound: recentArticles.length,
+    candidates: articles.length,
+  });
+  scheduleMetricsPublish();
+
+  if (!articles.length) {
+    retryArticleIds = [];
+    intelligenceStage = 'idle';
+    lastBatchCompletedAt = new Date();
+    logger.warn('⚠️ Intelligence batch contained no usable articles', { queuedArticles: queuedIds.length });
+    scheduleMetricsPublish();
+    return;
+  }
+
+  intelligenceStage = 'clustering';
+  logger.debug('News clustering started', { articles: articles.length });
+  scheduleMetricsPublish();
+  const clusters = await clusterNewsArticles(articles, 0.7);
+  logger.debug('News clustering completed', { articles: articles.length, clusters: clusters.length });
+  intelligenceStage = 'persisting_clusters';
+  logger.debug('Incremental news cluster persistence started', { clusters: clusters.length });
+  scheduleMetricsPublish();
+  const persistence = await persistNewsClustersIncremental(News, clusters, { logger });
+  logger.debug('Incremental news cluster persistence completed', {
+    attempted: persistence.attempted,
+    inserted: persistence.inserted,
+    updated: persistence.updated,
+    detached: persistence.detached,
+    removed: persistence.removed,
+  });
+  retryArticleIds = [];
+  intelligenceStage = 'refreshing_cache';
+  scheduleMetricsPublish();
+  await updateNewsCache().catch((error) => logger.error('Incremental news cache refresh failed; API workers will refresh on demand', { error }));
+
+  intelligenceStage = 'idle';
+  lastBatchCompletedAt = new Date();
+  scheduleMetricsPublish();
+
+  logger.info('🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁\n✅ INCREMENTAL INTELLIGENCE BATCH COMPLETED\n🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁', {
+    queuedArticles: queuedIds.length,
+    candidateArticles: articles.length,
+    clusters: persistence.attempted,
+    inserted: persistence.inserted,
+    updated: persistence.updated,
+    detached: persistence.detached,
+    removed: persistence.removed,
+  });
+
+  if (pendingArticleIds.size) scheduleIntelligence([]);
+}
+
+function enqueueSourcePoll(source) {
+  if (stopped || inFlightSources.has(source.id) || queuedSources.has(source.id)) return false;
+  queuedSources.add(source.id);
+  sourcePollQueue.push(source);
+  drainSourcePollQueue();
+  return true;
+}
+
+function drainSourcePollQueue() {
+  while (!stopped && activePolls < SOURCE_POLL_CONCURRENCY && sourcePollQueue.length > 0) {
+    const source = sourcePollQueue.shift();
+    queuedSources.delete(source.id);
+    if (inFlightSources.has(source.id)) continue;
+    collectOneSource(source).catch((error) => {
+      logger.error('Publisher collection escaped its error handler', { source: source.name, error });
+    });
+  }
+}
+
+async function collectOneSource(source) {
+  if (stopped || inFlightSources.has(source.id)) return;
+  inFlightSources.add(source.id);
+  activePolls += 1;
+  scheduleMetricsPublish();
+
+  try {
+    const config = loadRuntimeConfig();
+    const result = await executeSource(source, {
+      timeoutMs: config.collectionTimeoutMs,
+      retryAttempts: config.collectionRetryAttempts,
+      retryDelayMs: config.collectionRetryDelayMs,
+    });
+
+    let newArticleCount = 0;
+    if (result.status === 'succeeded') {
+      const normalized = deduplicateCanonicalArticles(
+        result.articles
+          .map((article) => normalizeArticle(article, result.source))
+          .filter(Boolean)
+      );
+      const scored = scoreArticlesRelevance(normalized);
+      const persistence = await persistLatestArticles(scored, { batchSize: 100 });
+      newArticleCount = persistence.upserted;
+      if (persistence.intelligenceArticleIds.length) {
+        scheduleIntelligence(persistence.intelligenceArticleIds);
+      }
+      logger.info('Publisher collection completed', {
+        source: source.name,
+        status: result.status,
+        fetched: result.articleCount,
+        newArticles: newArticleCount,
+        updatedArticles: persistence.modified,
+        materiallyChangedArticles: persistence.materiallyChangedArticleIds.length,
+        metadataUpdatedArticles: persistence.metadataUpdated,
+        unchangedArticles: persistence.unchanged,
+        durationMs: result.durationMs,
+      });
+    } else {
+      logger.warn('Publisher collection failed', {
+        source: source.name,
+        code: result.error?.code,
+        error: result.error?.message,
+        durationMs: result.durationMs,
+      });
+    }
+
+    await persistSourceHealth(source, result, newArticleCount);
+  } catch (error) {
+    logger.error('Publisher collection or processing failed', { source: source.name, error });
+    const failedResult = {
+      sourceId: source.id,
+      sourceName: source.name,
+      status: 'failed',
+      completedAt: new Date(),
+      durationMs: null,
+      articleCount: 0,
+      error: { code: error.code || 'SOURCE_PROCESSING_FAILED', message: error.message },
+    };
+    await persistSourceHealth(source, failedResult, 0).catch((healthError) => {
+      logger.error('Publisher health update failed', { source: source.name, error: healthError });
+    });
+  } finally {
+    activePolls -= 1;
+    inFlightSources.delete(source.id);
+    scheduleMetricsPublish();
+    drainSourcePollQueue();
+  }
+}
+
+
+async function queueRecentArticlesForIntelligence() {
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const recent = await findRecentlyIngestedArticles(Latest, {
+    cutoff,
+    limit: INTELLIGENCE_ARTICLE_LIMIT,
+    logger,
+  });
+  scheduleIntelligence(recent.map((article) => article.article_id).filter(Boolean));
+}
+
+function retryStartupRecovery(error) {
+  logger.error('Failed to queue recently ingested articles after startup; retrying in 30 seconds', { error });
+  if (stopped || recoveryRetryTimer) return;
+  recoveryRetryTimer = setTimeout(() => {
+    recoveryRetryTimer = null;
+    queueRecentArticlesForIntelligence().catch(retryStartupRecovery);
+  }, 30000);
+  recoveryRetryTimer.unref?.();
+}
+
+async function acquireSourcePollingLease() {
+  const now = new Date();
+  const leaseUntil = new Date(now.getTime() + SOURCE_POLLING_LEASE_DURATION_MS);
+  const lease = await SchedulerLease.findOneAndUpdate(
+    { _id: SOURCE_POLLING_LEASE_ID, lease_until: { $lte: now } },
+    { $set: { owner: sourcePollingOwner, acquired_at: now, lease_until: leaseUntil } },
+    { new: true }
+  ).lean();
+
+  if (lease?.owner === sourcePollingOwner) return true;
+
+  try {
+    await SchedulerLease.create({
+      _id: SOURCE_POLLING_LEASE_ID,
+      owner: sourcePollingOwner,
+      acquired_at: now,
+      lease_until: leaseUntil,
+    });
+    return true;
+  } catch (error) {
+    if (error.code === 11000) {
+      logger.warn('Source polling is already owned by another application instance');
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function renewSourcePollingLease() {
+  const now = new Date();
+  const result = await SchedulerLease.updateOne(
+    {
+      _id: SOURCE_POLLING_LEASE_ID,
+      owner: sourcePollingOwner,
+      lease_until: { $gt: now },
+    },
+    { $set: { lease_until: new Date(now.getTime() + SOURCE_POLLING_LEASE_DURATION_MS) } }
+  );
+  return result.matchedCount === 1;
+}
+
+async function startSourcePolling() {
+  if (started) return true;
+  const acquired = await acquireSourcePollingLease();
+  if (!acquired) return false;
+
+  started = true;
+  stopped = false;
+  sourcePollingLeaseTimer = setInterval(() => {
+    renewSourcePollingLease()
+      .then((renewed) => {
+        if (renewed) return;
+        stopped = true;
+        for (const timer of sourcePollingTimers.values()) clearInterval(timer);
+        sourcePollingTimers.clear();
+        if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
+        logger.error('Source polling lease was lost; this instance will stop scheduling publisher polls');
+      })
+      .catch((error) => {
+        stopped = true;
+        for (const timer of sourcePollingTimers.values()) clearInterval(timer);
+        sourcePollingTimers.clear();
+        if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
+        logger.error('Source polling lease renewal failed; this instance will stop scheduling publisher polls', { error });
+      });
+  }, SOURCE_POLLING_LEASE_RENEWAL_MS);
+  sourcePollingLeaseTimer.unref();
+
+  logger.info('Continuous source polling started', {
+    sources: sourceRegistry.length,
+    pollIntervalMs: POLL_INTERVAL_MS,
+    concurrency: SOURCE_POLL_CONCURRENCY,
+    leaseOwner: sourcePollingOwner,
+  });
+  scheduleMetricsPublish();
+  for (const source of sourceRegistry) {
+    enqueueSourcePoll(source);
+    const timer = setInterval(() => {
+      if (inFlightSources.has(source.id) || queuedSources.has(source.id)) {
+        logger.debug('Publisher poll skipped because its previous request is still running or queued', { source: source.name });
+        return;
+      }
+      enqueueSourcePoll(source);
+    }, POLL_INTERVAL_MS);
+    timer.unref();
+    sourcePollingTimers.set(source.id, timer);
+  }
+  queueRecentArticlesForIntelligence().catch(retryStartupRecovery);
+  return true;
+}
+
+async function stopSourcePolling() {
+  stopped = true;
+  if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
+  sourcePollingLeaseTimer = null;
+  for (const timer of sourcePollingTimers.values()) clearInterval(timer);
+  sourcePollingTimers.clear();
+  sourcePollQueue.length = 0;
+  queuedSources.clear();
+  if (intelligenceTimer) clearTimeout(intelligenceTimer);
+  if (recoveryRetryTimer) clearTimeout(recoveryRetryTimer);
+  recoveryRetryTimer = null;
+  await intelligenceQueue;
+  while (activePolls > 0) await wait(100);
+  await SchedulerLease.updateOne(
+    { _id: SOURCE_POLLING_LEASE_ID, owner: sourcePollingOwner },
+    { $set: { lease_until: new Date() } }
+  ).catch((error) => logger.error('Failed to release source polling lease', { error }));
+  logger.info('Continuous source polling stopped', { activePolls });
+}
+
+function getSourcePollingStatus() {
+  return {
+    started,
+    stopped,
+    sourceCount: sourceRegistry.length,
+    activePolls,
+    inFlightSources: [...inFlightSources],
+    pendingIntelligenceArticles: pendingArticleIds.size,
+    mongoPersistence: getMongoPersistenceStatus(),
+    pollIntervalMs: POLL_INTERVAL_MS,
+    sourcePollConcurrency: SOURCE_POLL_CONCURRENCY,
+    queuedSources: sourcePollQueue.length,
+  };
+}
+
+
+async function getDistributedSourcePollingStatus() {
+  const lease = await SchedulerLease.findById(SOURCE_POLLING_LEASE_ID)
+    .select('owner lease_until acquired_at polling_metrics')
+    .lean();
+  const leaseActive = Boolean(lease && new Date(lease.lease_until).getTime() > Date.now());
+  const isLocalOwner = leaseActive && lease.owner === sourcePollingOwner;
+  return {
+    ...getSourcePollingStatus(),
+    started: leaseActive,
+    activePolls: isLocalOwner ? activePolls : null,
+    inFlightSources: isLocalOwner ? [...inFlightSources] : null,
+    pendingIntelligenceArticles: isLocalOwner ? pendingArticleIds.size : (lease?.polling_metrics?.pendingIntelligenceArticles ?? null),
+    mongoPersistence: isLocalOwner ? getMongoPersistenceStatus() : (lease?.polling_metrics?.mongoPersistence ?? null),
+    activePolls: isLocalOwner ? activePolls : (lease?.polling_metrics?.activePolls ?? null),
+    inFlightSources: isLocalOwner ? [...inFlightSources] : (lease?.polling_metrics?.inFlightSources ?? null),
+    intelligenceStage: lease?.polling_metrics?.intelligenceStage ?? (isLocalOwner ? intelligenceStage : null),
+    lastQueueTriggeredAt: lease?.polling_metrics?.lastQueueTriggeredAt ?? null,
+    lastBatchStartedAt: lease?.polling_metrics?.lastBatchStartedAt ?? null,
+    lastBatchCompletedAt: lease?.polling_metrics?.lastBatchCompletedAt ?? null,
+    lastBatchFailedAt: lease?.polling_metrics?.lastBatchFailedAt ?? null,
+    lastBatchError: lease?.polling_metrics?.lastBatchError ?? null,
+    metricsUpdatedAt: lease?.polling_metrics?.metricsUpdatedAt ?? null,
+    leaseActive,
+    leaseUntil: lease?.lease_until || null,
+    owner: leaseActive ? lease.owner : null,
+  };
+}
+
+module.exports = { startSourcePolling, stopSourcePolling, getSourcePollingStatus, getDistributedSourcePollingStatus, processIntelligenceQueue };

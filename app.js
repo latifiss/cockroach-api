@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const cluster = require('cluster');
 const os = require('os');
-const { connectDB, isDBConnected, mongoose } = require('./db');
+const { connectDB, ensureApplicationIndexes, isDBConnected, mongoose } = require('./db');
 const { loadRuntimeConfig } = require('./config/runtime');
 const { createLogger } = require('./utils/logger');
 
@@ -15,8 +15,8 @@ const feedRouter = require('./routes/news/feed.routes');
 const articleRouter = require('./routes/news/articles.routes');
 const newsRouter = require('./routes/news/news.routes');
 const operationsRouter = require('./routes/operations.routes');
-const { updateNewsCache } = require('./controllers/news/feed.controller');
-const { intelligencePipelineJob, executePipeline } = require('./jobs/intelligencePipeline.job');
+const { intelligencePipelineJob } = require('./jobs/intelligencePipeline.job');
+const { startSourcePolling, stopSourcePolling, getDistributedSourcePollingStatus } = require('./services/collection/sourcePollingService');
 
 if (cluster.isPrimary) {
   logger.info('Primary process started', { pid: process.pid });
@@ -63,11 +63,21 @@ if (cluster.isPrimary) {
   app.use('/api/operations', operationsRouter);
 
   app.get('/health/live', (req, res) => res.status(200).json({ status: 'alive', pid: process.pid }));
-  app.get('/health/ready', (req, res) => {
+  app.get('/health/ready', async (req, res) => {
     const ready = isDBConnected();
+    let sourcePolling = null;
+    if (ready) {
+      try {
+        sourcePolling = await getDistributedSourcePollingStatus();
+      } catch (error) {
+        logger.error('Failed to read distributed source polling status', { error });
+        sourcePolling = { leaseActive: false, error: error.message };
+      }
+    }
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ready' : 'not_ready',
       dependencies: { mongodb: ready ? 'connected' : 'disconnected' },
+      source_polling: sourcePolling,
     });
   });
   app.get('/health', (req, res) => {
@@ -84,6 +94,7 @@ if (cluster.isPrimary) {
     shuttingDown = true;
     logger.info('API worker shutting down', { signal, pid: process.pid });
     intelligencePipelineJob.stop();
+    await stopSourcePolling().catch((error) => logger.error('Source polling shutdown failed', { error }));
     if (server) await new Promise((resolve) => server.close(resolve));
     await mongoose.disconnect();
     process.exit(0);
@@ -95,14 +106,14 @@ if (cluster.isPrimary) {
     logger.info('API worker listening', { pid: process.pid, port: config.port, workerId: cluster.worker.id });
     try {
       await connectDB();
-      await updateNewsCache()
-        .then(() => logger.info('News feed cache initialized', { workerId: cluster.worker.id }))
-        .catch((error) => logger.error('Initial news feed cache refresh failed; requests will retry', { error, workerId: cluster.worker.id }));
-
       if (process.env.SCHEDULER_WORKER === 'true') {
-        intelligencePipelineJob.start();
-        logger.info('Intelligence pipeline scheduler started', { workerId: cluster.worker.id, intervalMinutes: 30 });
-        executePipeline().catch((error) => logger.error('Initial pipeline execution failed', { error }));
+        await ensureApplicationIndexes();
+        const sourcePollingStarted = await startSourcePolling();
+        if (sourcePollingStarted) {
+          logger.info('Continuous source ingestion started', { workerId: cluster.worker.id });
+        } else {
+          logger.warn('Continuous source ingestion was not started because another application instance owns the polling lease');
+        }
       }
     } catch (error) {
       logger.error('Worker initialization failed', { error });

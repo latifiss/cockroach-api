@@ -57,11 +57,20 @@ async function collectCanonicalArticles(options = {}) {
   logger.info('NEWS COLLECTION STARTED');
   logger.info('Registered sources', { count: registry.length });
 
+  let sourcePersistenceQueue = Promise.resolve();
   const run = await withCleanScraperErrors(() => runCollection(registry, {
-    concurrency: options.concurrency ?? config.collectionConcurrency,
+    concurrency: options.concurrency ?? registry.length,
     timeoutMs: options.timeoutMs ?? config.collectionTimeoutMs,
     retryAttempts: options.retryAttempts ?? config.collectionRetryAttempts,
     retryDelayMs: options.retryDelayMs ?? config.collectionRetryDelayMs,
+    onResult: async (result) => {
+      if (result.status !== 'succeeded' || typeof options.onSourceArticles !== 'function') return;
+      const articles = deduplicateCanonicalArticles(
+        result.articles.map((article) => normalizeArticle(article, result.source)).filter(Boolean)
+      );
+      sourcePersistenceQueue = sourcePersistenceQueue.then(() => options.onSourceArticles({ result, articles }));
+      await sourcePersistenceQueue;
+    },
   }));
 
   logCollectionSummary(run);
