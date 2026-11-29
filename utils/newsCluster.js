@@ -17,8 +17,8 @@ function cosineSimilarity(vecA, vecB) {
 function articleSortKey(article) {
   const identity = String(article.article_id || '');
   const source = String(article.source_id || article.source_name || '');
-  const text = preprocessText(`${article.title || ''} ${article.description || ''}`);
-  return `${identity}\u0000${source}\u0000${text}`;
+  const text = preprocessText(\`${article.title || ''} ${article.description || ''}\`);
+  return \`${identity}\u0000${source}\u0000${text}\`;
 }
 
 function clusterArticles(articles, embeddings, threshold = 0.5) {
@@ -72,8 +72,8 @@ async function getExtractor() {
 function preprocessText(text) {
   return String(text || '')
     .toLowerCase()
-    .replace(/[^\\w\\s]/g, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -84,7 +84,7 @@ async function clusterWithExtractor(articles, threshold, extractor) {
   for (let start = 0; start < articles.length; start += batchSize) {
     const batch = articles.slice(start, start + batchSize);
     const batchEmbeddings = await Promise.all(batch.map(async (article) => {
-      const text = preprocessText(`${article.title || ''} ${article.description || ''}`);
+      const text = preprocessText(\`${article.title || ''} ${article.description || ''}\`);
       const output = await extractor(text, { pooling: 'mean', normalize: true });
       if (!output?.data || typeof output.data.length !== 'number') {
         throw new Error('Embedding extractor returned an invalid embedding');
@@ -103,7 +103,7 @@ async function clusterNewsArticles(articles, threshold = 0.7) {
     const extractor = await getExtractor();
     return await clusterWithExtractor(articles, threshold, extractor);
   } catch (error) {
-    const clusteringError = new Error(`News clustering failed: ${error.message || 'Embedding extraction failed'}`, { cause: error });
+    const clusteringError = new Error(\`News clustering failed: ${error.message || 'Embedding extraction failed'}\`, { cause: error });
     clusteringError.code = 'NEWS_CLUSTERING_FAILED';
     throw clusteringError;
   }
