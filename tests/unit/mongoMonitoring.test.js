@@ -7,6 +7,7 @@ test('reports delayed checkouts, failed commands, cleared pools, and server reco
   const client = new EventEmitter();
   const events = [];
   const logger = {
+    debug(message, context) { events.push({ level: 'debug', message, context }); },
     info(message, context) { events.push({ level: 'info', message, context }); },
     warn(message, context) { events.push({ level: 'warn', message, context }); },
     error(message, context) { events.push({ level: 'error', message, context }); },
@@ -60,6 +61,9 @@ test('reports delayed checkouts, failed commands, cleared pools, and server reco
     'MongoDB command failed',
     'MongoDB server became unavailable',
     'MongoDB server recovered',
+  ]);
+  assert.deepEqual(events.map((event) => event.level), [
+    'debug', 'debug', 'debug', 'error', 'warn', 'debug', 'error', 'error', 'info',
   ]);
   assert.equal(events[1].context.durationMs, 200);
   assert.equal(events[2].context.durationMs, 150);
