@@ -28,7 +28,7 @@ function clusterArticles(articles, embeddings, threshold = 0.5) {
 
   const ordered = articles
     .map((article, index) => ({ article, embedding: embeddings[index], sortKey: articleSortKey(article) }))
-    .sort((left, right) => left.sortKey.localeCompare(right.sortKey));
+    .sort((left, right) => left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0);
 
   const orderedArticles = ordered.map((item) => item.article);
   const orderedEmbeddings = ordered.map((item) => item.embedding);
