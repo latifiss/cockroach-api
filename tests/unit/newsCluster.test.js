@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { _test } = require('../../utils/newsCluster');
 
-const { clusterArticles, clusterWithExtractor } = _test;
+const { clusterArticles, clusterWithExtractor, preprocessText } = _test;
 
 function article(articleId, sourceId) {
   return {
@@ -18,6 +18,13 @@ function memberships(clusters) {
     .map((cluster) => cluster.map((item) => item.article_id).sort())
     .sort((left, right) => left.join('|').localeCompare(right.join('|')));
 }
+
+test('normalizes article text without removing words or whitespace', () => {
+  assert.equal(
+    preprocessText('Ghana Parliament approves new budget!'),
+    'ghana parliament approves new budget'
+  );
+});
 
 test('produces identical cluster memberships when input article order changes', () => {
   const articles = [
