@@ -5,6 +5,12 @@ const Latest = require('../models/latest.model');
 const News = require('../models/news.model');
 
 async function resetNewsCollections() {
+  if (!process.argv.includes('--confirm-drop-latests-and-news')) {
+    process.stderr.write('⛔ Refusing to reset news collections. This operation permanently deletes all latest articles and news clusters. If you intentionally want to erase them, rerun with --confirm-drop-latests-and-news.\n');
+    process.exitCode = 1;
+    return;
+  }
+
   try {
     await mongoose.connect(process.env.MONGODB_URI, {
       dbName: process.env.MONGODB_DB_NAME || 'api',
@@ -46,4 +52,6 @@ async function resetNewsCollections() {
   }
 }
 
-resetNewsCollections();
+if (require.main === module) resetNewsCollections();
+
+module.exports = { resetNewsCollections };
