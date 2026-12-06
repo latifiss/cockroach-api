@@ -114,7 +114,7 @@ function findStoredSlugConflicts(existingDocuments, incomingIds, incomingSlugs) 
   return conflicts;
 }
 
-async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
+async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {}) {
   if (!News || typeof News.find !== 'function' || typeof News.bulkWrite !== 'function') {
     throw new TypeError('A News model is required');
   }
@@ -303,6 +303,49 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
     batches: persistence.batches,
   });
   return persistence;
+}
+
+async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
+  const owner = `cluster-persistence-${process.pid}-${crypto.randomUUID()}`;
+  const now = new Date();
+  const leaseUntil = new Date(now.getTime() + 10 * 60 * 1000);
+  const leaseId = 'news-cluster-membership-persistence';
+  const leaseModel = options.leaseModel || SchedulerLease;
+  const acquired = await leaseModel.findOneAndUpdate(
+    { _id: leaseId, lease_until: { $lte: now } },
+    { $set: { owner, acquired_at: now, lease_until: leaseUntil } },
+    { new: true }
+  ).lean();
+
+  let ownsLease = acquired?.owner === owner;
+  if (!ownsLease) {
+    try {
+      await leaseModel.create({
+        _id: leaseId,
+        owner,
+        acquired_at: now,
+        lease_until: leaseUntil,
+      });
+      ownsLease = true;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+    }
+  }
+
+  if (!ownsLease) {
+    const error = new Error('News cluster persistence is already running on another worker');
+    error.code = 'NEWS_CLUSTER_PERSISTENCE_BUSY';
+    throw error;
+  }
+
+  try {
+    return await persistNewsClustersAppendOnlyUnlocked(News, clusters, options);
+  } finally {
+    await leaseModel.updateOne(
+      { _id: leaseId, owner },
+      { $set: { lease_until: new Date() } }
+    ).catch((error) => options.logger?.error('Failed to release news-cluster persistence lease', { error }));
+  }
 }
 
 async function persistNewsClustersLegacy(News, clusters, options = {}) {
