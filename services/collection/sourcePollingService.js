@@ -143,7 +143,8 @@ function scheduleIntelligence(articleIds) {
         lastBatchFailedAt = new Date();
         lastBatchError = error.message;
         scheduleMetricsPublish();
-        logger.error('Incremental intelligence processing failed; articles returned to the queue', {
+        logger.banner('INTELLIGENCE BATCH FAILED', { stage: intelligenceStage, requeued: pendingArticleIds.size, error: error.message });
+        logger.error('Articles returned to queue after intelligence failure', {
           error,
           requeued: pendingArticleIds.size,
         });
@@ -161,7 +162,7 @@ async function processIntelligenceQueue() {
   intelligenceStage = 'loading_articles';
   lastBatchStartedAt = new Date();
   lastBatchError = null;
-  logger.info('🧠 Incremental intelligence batch started', {
+  logger.banner('INTELLIGENCE BATCH STARTED', {
     queuedArticles: queuedIds.length,
     pendingAfterDequeue: pendingArticleIds.size,
     lookbackHours: INTELLIGENCE_LOOKBACK_HOURS,
@@ -202,7 +203,7 @@ async function processIntelligenceQueue() {
     retryArticleIds = [];
     intelligenceStage = 'idle';
     lastBatchCompletedAt = new Date();
-    logger.warn('⚠️ Intelligence batch contained no usable articles', { queuedArticles: queuedIds.length });
+    logger.banner('INTELLIGENCE BATCH SKIPPED', { reason: 'no usable articles', queuedArticles: queuedIds.length });
     scheduleMetricsPublish();
     return;
   }
@@ -216,7 +217,7 @@ async function processIntelligenceQueue() {
   logger.debug('Incremental news cluster persistence started', { clusters: clusters.length });
   scheduleMetricsPublish();
   const persistence = await persistNewsClustersIncremental(News, clusters, { logger });
-  logger.debug('Incremental news cluster persistence completed', {
+  logger.debug('Cluster persistence finished', {
     attempted: persistence.attempted,
     inserted: persistence.inserted,
     updated: persistence.updated,
@@ -232,7 +233,7 @@ async function processIntelligenceQueue() {
   lastBatchCompletedAt = new Date();
   scheduleMetricsPublish();
 
-  logger.info('🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁\n✅ INCREMENTAL INTELLIGENCE BATCH COMPLETED\n🏁━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━🏁', {
+  logger.banner('INTELLIGENCE BATCH COMPLETED', {
     queuedArticles: queuedIds.length,
     candidateArticles: articles.length,
     clusters: persistence.attempted,
@@ -291,7 +292,7 @@ async function collectOneSource(source) {
       if (persistence.intelligenceArticleIds.length) {
         scheduleIntelligence(persistence.intelligenceArticleIds);
       }
-      logger.info('Publisher collection completed', {
+      logger.debug('Publisher collection completed', {
         source: source.name,
         status: result.status,
         fetched: result.articleCount,
