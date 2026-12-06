@@ -172,9 +172,14 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
     throw error;
   }
 
-  const freshArticles = incoming.filter((article) => !assignedIds.has(String(article.article_id)));
-  const duplicateCount = incoming.length - freshArticles.length;
-  if (!freshArticles.length) {
+  const freshGroups = prepared
+    .map((cluster) => ({
+      clusterId: cluster.clusterId,
+      articles: cluster.articles.filter((article) => !assignedIds.has(String(article.article_id))),
+    }))
+    .filter((cluster) => cluster.articles.length);
+  const duplicateCount = incoming.length - freshGroups.reduce((total, cluster) => total + cluster.articles.length, 0);
+  if (!freshGroups.length) {
     return { attempted: prepared.length, batches: 0, upserted: 0, modified: 0, inserted: 0, updated: 0, matched: 0, skipped: skipped + duplicateCount, detached: 0, removed: 0 };
   }
 
@@ -185,19 +190,20 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
 
   if (clustersWithAnchors.length) {
     const anchors = clustersWithAnchors.map((item) => item.anchor);
-    const [anchorEmbeddings, incomingEmbeddings] = await Promise.all([
+    const groupRepresentatives = freshGroups.map((group) => group.articles[0]);
+    const [anchorEmbeddings, groupEmbeddings] = await Promise.all([
       getArticleEmbeddings(anchors, options.embeddingExtractor),
-      getArticleEmbeddings(freshArticles, options.embeddingExtractor),
+      getArticleEmbeddings(groupRepresentatives, options.embeddingExtractor),
     ]);
 
-    freshArticles.forEach((article, index) => {
-      const source = String(article.source_id || article.source_name || '');
+    freshGroups.forEach((group, groupIndex) => {
+      const groupSources = group.articles.map((article) => String(article.source_id || article.source_name || ''));
       let bestIndex = -1;
       let bestScore = threshold;
       for (let anchorIndex = 0; anchorIndex < clustersWithAnchors.length; anchorIndex += 1) {
         const candidate = clustersWithAnchors[anchorIndex];
-        if (source && candidate.sources.has(source)) continue;
-        const score = cosineSimilarity(incomingEmbeddings[index], anchorEmbeddings[anchorIndex]);
+        if (groupSources.some((source) => source && candidate.sources.has(source))) continue;
+        const score = cosineSimilarity(groupEmbeddings[groupIndex], anchorEmbeddings[anchorIndex]);
         if (score > bestScore) {
           bestScore = score;
           bestIndex = anchorIndex;
@@ -206,20 +212,14 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
       if (bestIndex >= 0) {
         const clusterId = clustersWithAnchors[bestIndex].document.cluster_id;
         if (!targets.has(clusterId)) targets.set(clusterId, []);
-        targets.get(clusterId).push(article);
-        clustersWithAnchors[bestIndex].sources.add(source);
+        targets.get(clusterId).push(...group.articles);
+        for (const source of groupSources) clustersWithAnchors[bestIndex].sources.add(source);
       } else {
-        const original = prepared.find((cluster) => cluster.articles.some((item) => String(item.article_id) === String(article.article_id)));
-        const clusterId = original?.clusterId || stableClusterId([article]);
-        if (!newGroups.has(clusterId)) newGroups.set(clusterId, []);
-        newGroups.get(clusterId).push(article);
+        newGroups.set(stableClusterId(group.articles), group.articles);
       }
     });
   } else {
-    for (const cluster of prepared) {
-      const articles = cluster.articles.filter((article) => !assignedIds.has(String(article.article_id)));
-      if (articles.length) newGroups.set(cluster.clusterId, articles);
-    }
+    for (const group of freshGroups) newGroups.set(stableClusterId(group.articles), group.articles);
   }
 
   let inserted = 0;
