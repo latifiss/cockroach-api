@@ -303,7 +303,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     detached: 0,
     removed: 0,
   };
-  options.logger?.info('Append-only news cluster persistence completed', {
+  options.logger?.debug('Append-only news cluster persistence completed', {
     inserted: persistence.inserted,
     appended: persistence.updated,
     skipped: persistence.skipped,
