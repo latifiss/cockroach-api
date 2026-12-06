@@ -107,7 +107,7 @@ async function executePipeline() {
     }
 
     startLeaseRenewal();
-    logger.info('🚀 Intelligence pipeline started with renewable scheduler lease');
+    logger.banner('INTELLIGENCE PIPELINE STARTED', { lease: 'acquired' });
 
     const collection = await collectCanonicalArticles({
       onSourceArticles: async ({ result, articles }) => {
@@ -247,7 +247,7 @@ async function executePipeline() {
         },
       }
     );
-    logger.info('🎉 Intelligence pipeline completed', {
+    logger.banner('INTELLIGENCE PIPELINE COMPLETED', {
       durationMs: completedAt.getTime() - startedAt,
       sources: collection.sourceCount,
       successfulSources: collection.succeededCount,
@@ -281,7 +281,8 @@ async function executePipeline() {
         }
       ).catch((persistenceError) => logger.error('Failed to record pipeline failure', { error: persistenceError }));
     }
-    logger.error('💥 Intelligence pipeline failed', { stage: currentStage, error, bulkWrite: error.bulkWrite || null });
+    logger.banner('INTELLIGENCE PIPELINE FAILED', { stage: currentStage, durationMs: Date.now() - startedAt, error: error.message });
+    logger.error('Pipeline execution failed', { stage: currentStage, error, bulkWrite: error.bulkWrite || null });
     throw error;
   } finally {
     if (leaseRenewalTimer) clearInterval(leaseRenewalTimer);
