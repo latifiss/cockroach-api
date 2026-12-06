@@ -30,8 +30,8 @@ test('logger emits readable emoji-prefixed messages in pretty mode', () => {
   const logger = createLogger({ level: 'debug', sink, pretty: true });
   logger.info('collection started', { runId: 'run-1' });
   logger.warn('source delayed');
-  assert.match(records[0], /^ℹ️ collection started/);
-  assert.match(records[0], /runId: run-1/);
+  assert.equal(records[0], 'ℹ️ collection started');
+  assert.doesNotMatch(records[0], /runId|run-1/);
   assert.match(records[1], /^⚠️ source delayed/);
 });
 test('logger prints a compact searchable banner with summary metrics', () => {
