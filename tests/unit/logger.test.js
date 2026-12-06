@@ -34,3 +34,19 @@ test('logger emits readable emoji-prefixed messages in pretty mode', () => {
   assert.match(records[0], /runId: run-1/);
   assert.match(records[1], /^⚠️ source delayed/);
 });
+test('logger prints a compact searchable banner with summary metrics', () => {
+  const records = [];
+  const sink = {
+    info: (line) => records.push(line),
+    error: (line) => records.push(line),
+    warn: (line) => records.push(line),
+    log: (line) => records.push(line),
+  };
+  const logger = createLogger({ level: 'info', sink, pretty: true });
+  logger.banner('Intelligence batch completed', { queued: 120, inserted: 8, appended: 4 });
+  const output = records.join('\\n');
+  assert.match(output, /INTELLIGENCE BATCH COMPLETED/);
+  assert.match(output, /queued=120/);
+  assert.match(output, /inserted=8/);
+  assert.match(output, /appended=4/);
+});
