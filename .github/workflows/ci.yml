@@ -29,4 +29,4 @@ jobs:
       - name: Install dependencies
         run: npm install --ignore-scripts
       - name: Run tests
-        run: npm test
+        run: npm test -- --test-concurrency=1
