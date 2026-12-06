@@ -108,12 +108,21 @@ const updateNewsInDB = async (req, res) => {
       };
     });
 
-    // Clear old clusters (optional: you can update instead if preferred)
-    await News.deleteMany({});
-    await News.insertMany(dbEntries);
+    const { persistNewsClustersAppendOnly } = require('../../services/articles/newsPersistence');
+    const persistence = await persistNewsClustersAppendOnly(News, clusters, { logger: console });
 
-    console.log(`✅ Saved ${dbEntries.length} clusters to database`);
-    res.status(200).json({ message: 'News updated', count: dbEntries.length });
+    console.log('✅ Append-only news update completed', {
+      inserted: persistence.inserted,
+      appended: persistence.updated,
+      skipped: persistence.skipped,
+    });
+    res.status(200).json({
+      message: 'News updated without changing existing article memberships',
+      clustersProcessed: dbEntries.length,
+      inserted: persistence.inserted,
+      appended: persistence.updated,
+      skipped: persistence.skipped,
+    });
   } catch (error) {
     console.error('❌ Update error:', error.message);
     res.status(500).json({ error: 'Server error', details: error.message });
