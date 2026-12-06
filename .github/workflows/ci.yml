@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/news-aggregation-intelligence
+      - fix/immutable-news-cluster-membership
   pull_request:
     branches:
       - main
