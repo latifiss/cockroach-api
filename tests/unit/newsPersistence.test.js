@@ -186,7 +186,7 @@ test('rejects concurrent persistence when another worker owns the membership lea
     find() { throw new Error('News lookup must not run without the lease'); },
   };
   const leaseModel = {
-    async findOneAndUpdate() { return { lean: async () => null }; },
+    findOneAndUpdate() { return { lean: async () => null }; },
     async create() {
       const error = new Error('duplicate lease');
       error.code = 11000;
