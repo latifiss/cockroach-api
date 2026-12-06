@@ -42,7 +42,7 @@ function serializeError(error) {
 
 function createLogger(options = {}) {
   const requestedLevel = String(options.level || process.env.LOG_LEVEL || 'info').toLowerCase();
-  const threshold = LEVELS[requestedLevel] ?? LEVELS.info;
+  const threshold = requestedLevel === 'off' ? Infinity : LEVELS[requestedLevel] ?? LEVELS.info;
   const sink = options.sink || console;
   const pretty = options.pretty !== false;
 
