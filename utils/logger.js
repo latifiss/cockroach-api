@@ -1,20 +1,9 @@
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 
 function compactValue(value) {
-  if (value instanceof Error) {
-    return `${value.name}: ${value.message}`;
-  }
-  if (value && typeof value === 'object') {
-    const compact = Object.fromEntries(
-      Object.entries(value)
-        .filter(([key]) => !['stack', 'cause'].includes(key))
-        .map(([key, item]) => [key, item instanceof Error ? `${item.name}: ${item.message}` : item])
-    );
-    return JSON.stringify(compact);
-  }
-  return String(value ?? '')
-    .replace(/\\s+/g, ' ')
-    .trim();
+  if (value instanceof Error) return value.message;
+  if (value && typeof value === 'object') return '[details hidden]';
+  return String(value ?? '').replace(/\\s+/g, ' ').trim();
 }
 
 function installCompactConsole() {
@@ -23,9 +12,17 @@ function installCompactConsole() {
   for (const [method, emoji] of [['error', '❌'], ['warn', '⚠️']]) {
     const original = console[method].bind(console);
     console[method] = (...args) => {
-      const message = args.map(compactValue).filter(Boolean).join(' | ');
-      const prefix = message.startsWith(emoji) ? '' : `${emoji} `;
-      original(`${prefix}${message}`);
+      const message = args
+        .filter((value) => !(value instanceof Error))
+        .map(compactValue)
+        .filter(Boolean)
+        .join(' ')
+        .replace(/https?:\\/\\/\\S+/g, 'website')
+        .replace(/\\b(?:HTTP\\s*)?\\d{3}\\b/g, 'request failed')
+        .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
+        .replace(/\\s+/g, ' ')
+        .trim();
+      if (message) original(message.startsWith(emoji) ? message : `${emoji} ${message}`);
     };
   }
 
@@ -48,19 +45,26 @@ function createLogger(options = {}) {
 
   function write(level, message, context = {}) {
     if (LEVELS[level] < threshold) return;
+    const plainMessage = String(message)
+      .replace(/\\s+/g, ' ')
+      .replace(/https?:\\/\\/\\S+/g, 'website')
+      .replace(/\\b(?:HTTP\\s*)?\\d{3}\\b/g, 'request failed')
+      .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
+      .trim();
+
     if (pretty) {
-      const details = Object.entries(context)
-        .map(([key, value]) => `${key}: ${compactValue(value)}`)
-        .join(' | ');
+      const source = context.source || context.sourceName;
+      const details = source ? ` · ${String(source).replace(/\\s+/g, ' ').trim()}` : '';
       const prefix = { debug: '🔎', info: 'ℹ️', warn: '⚠️', error: '❌' }[level];
       const method = level === 'debug' ? 'log' : level;
-      (sink[method] || sink.log).call(sink, `${prefix} ${String(message).replace(/\\s+/g, ' ').trim()}${details ? ` — ${details}` : ''}`);
+      (sink[method] || sink.log).call(sink, `${prefix} ${plainMessage}${details}`);
       return;
     }
+
     const record = {
       timestamp: new Date().toISOString(),
       level,
-      message: String(message).replace(/\\s+/g, ' ').trim(),
+      message: plainMessage,
       ...Object.fromEntries(Object.entries(context).map(([key, value]) => [key, serializeError(value)])),
     };
     const method = level === 'debug' ? 'log' : level;
