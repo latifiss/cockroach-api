@@ -114,6 +114,197 @@ function findStoredSlugConflicts(existingDocuments, incomingIds, incomingSlugs) 
   return conflicts;
 }
 
+async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
+  if (!News || typeof News.find !== 'function' || typeof News.bulkWrite !== 'function') {
+    throw new TypeError('A News model is required');
+  }
+  if (!Array.isArray(clusters)) throw new TypeError('clusters must be an array');
+
+  const rawArticleCount = clusters.reduce(
+    (total, cluster) => total + (Array.isArray(cluster) ? cluster.length : 0),
+    0
+  );
+  const prepared = prepareClusters(clusters);
+  const incoming = prepared.flatMap((cluster) => cluster.articles);
+  const skipped = rawArticleCount - incoming.length;
+  if (!incoming.length) {
+    return { attempted: 0, batches: 0, upserted: 0, modified: 0, inserted: 0, updated: 0, matched: 0, skipped, detached: 0, removed: 0 };
+  }
+
+  findIncomingSlugConflicts(prepared);
+  const existingQuery = News.find({});
+  const existingDocuments = typeof existingQuery.lean === 'function'
+    ? await existingQuery.lean()
+    : await existingQuery;
+  const assignedIds = new Set();
+  const existingSlugs = new Map();
+  const clustersWithAnchors = [];
+
+  for (const document of existingDocuments) {
+    const articles = Array.isArray(document.articles) ? document.articles : [];
+    for (const article of articles) {
+      if (article.article_id) assignedIds.add(String(article.article_id));
+      if (article.slug) existingSlugs.set(article.slug, String(article.article_id || ''));
+    }
+    if (document.cluster_id && (document.representative_title || articles[0]?.title)) {
+      clustersWithAnchors.push({
+        document,
+        anchor: {
+          title: document.representative_title || articles[0].title,
+          description: articles[0]?.description || '',
+        },
+        sources: new Set(articles.map((article) => String(article.source_id || article.source_name || ''))),
+      });
+    }
+  }
+
+  const slugConflicts = [];
+  for (const article of incoming) {
+    const existingId = existingSlugs.get(article.slug);
+    if (existingId && existingId !== String(article.article_id)) {
+      slugConflicts.push({ slug: article.slug, existingArticleId: existingId, incomingArticleId: String(article.article_id) });
+    }
+  }
+  if (slugConflicts.length) {
+    const error = new Error(`Append-only news persistence stopped: ${slugConflicts.length} stored article slug conflict(s)`);
+    error.code = 'NEWS_SLUG_CONFLICT';
+    error.slugConflicts = slugConflicts;
+    throw error;
+  }
+
+  const freshArticles = incoming.filter((article) => !assignedIds.has(String(article.article_id)));
+  const duplicateCount = incoming.length - freshArticles.length;
+  if (!freshArticles.length) {
+    return { attempted: prepared.length, batches: 0, upserted: 0, modified: 0, inserted: 0, updated: 0, matched: 0, skipped: skipped + duplicateCount, detached: 0, removed: 0 };
+  }
+
+  const { getArticleEmbeddings, _test: { cosineSimilarity } } = require('../../utils/newsCluster');
+  const threshold = options.matchThreshold ?? 0.7;
+  const targets = new Map();
+  const newGroups = new Map();
+
+  if (clustersWithAnchors.length) {
+    const anchors = clustersWithAnchors.map((item) => item.anchor);
+    const [anchorEmbeddings, incomingEmbeddings] = await Promise.all([
+      getArticleEmbeddings(anchors, options.embeddingExtractor),
+      getArticleEmbeddings(freshArticles, options.embeddingExtractor),
+    ]);
+
+    freshArticles.forEach((article, index) => {
+      const source = String(article.source_id || article.source_name || '');
+      let bestIndex = -1;
+      let bestScore = threshold;
+      for (let anchorIndex = 0; anchorIndex < clustersWithAnchors.length; anchorIndex += 1) {
+        const candidate = clustersWithAnchors[anchorIndex];
+        if (source && candidate.sources.has(source)) continue;
+        const score = cosineSimilarity(incomingEmbeddings[index], anchorEmbeddings[anchorIndex]);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = anchorIndex;
+        }
+      }
+      if (bestIndex >= 0) {
+        const clusterId = clustersWithAnchors[bestIndex].document.cluster_id;
+        if (!targets.has(clusterId)) targets.set(clusterId, []);
+        targets.get(clusterId).push(article);
+        clustersWithAnchors[bestIndex].sources.add(source);
+      } else {
+        const original = prepared.find((cluster) => cluster.articles.some((item) => String(item.article_id) === String(article.article_id)));
+        const clusterId = original?.clusterId || stableClusterId([article]);
+        if (!newGroups.has(clusterId)) newGroups.set(clusterId, []);
+        newGroups.get(clusterId).push(article);
+      }
+    });
+  } else {
+    for (const cluster of prepared) {
+      const articles = cluster.articles.filter((article) => !assignedIds.has(String(article.article_id)));
+      if (articles.length) newGroups.set(cluster.clusterId, articles);
+    }
+  }
+
+  let inserted = 0;
+  let updated = 0;
+  let matched = 0;
+  let attempted = 0;
+
+  for (const [clusterId, articles] of targets) {
+    for (const article of articles) {
+      const result = await News.updateOne(
+        { cluster_id: clusterId, 'articles.article_id': { $ne: String(article.article_id) } },
+        {
+          $push: { articles: { ...article, article_type: 'sub' } },
+          $inc: { size: 1 },
+        }
+      );
+      attempted += 1;
+      if (result.modifiedCount) updated += 1;
+      else matched += 1;
+    }
+  }
+
+  const operations = [...newGroups].map(([clusterId, articles]) => {
+    const normalized = articles.map((article, index) => ({
+      ...article,
+      article_type: index === 0 ? 'main' : 'sub',
+    }));
+    const averageRelevance = Number((
+      normalized.reduce((sum, article) => sum + (Number(article.relevance_score) || 0), 0) / normalized.length
+    ).toFixed(3));
+    return {
+      updateOne: {
+        filter: { cluster_id: clusterId },
+        update: {
+          $setOnInsert: {
+            cluster_id: clusterId,
+            size: normalized.length,
+            representative_title: getRepresentativeTitle(normalized) || normalized[0].title,
+            average_relevance: averageRelevance,
+            articles: normalized,
+          },
+        },
+        upsert: true,
+      },
+    };
+  });
+
+  if (operations.length) {
+    const result = await bulkWriteInBatches(News, operations, {
+      batchSize: options.batchSize ?? 100,
+      maxRetries: options.maxRetries ?? 2,
+      retryDelayMs: options.retryDelayMs ?? 500,
+      ordered: false,
+      onRetry: ({ batch, batches, attempt, error }) => options.logger?.warn(
+        'Retrying append-only news-cluster batch',
+        { batch, batches, retry: attempt, error: error.message }
+      ),
+    });
+    inserted += result.upserted;
+    matched += result.matched;
+    attempted += result.attempted;
+  }
+
+  const persistence = {
+    attempted,
+    batches: operations.length ? Math.ceil(operations.length / (options.batchSize ?? 100)) : 0,
+    upserted: inserted,
+    modified: updated,
+    inserted,
+    updated,
+    matched,
+    skipped: skipped + duplicateCount,
+    detached: 0,
+    removed: 0,
+  };
+  options.logger?.info('Append-only news cluster persistence completed', {
+    inserted: persistence.inserted,
+    appended: persistence.updated,
+    skipped: persistence.skipped,
+    attempted: persistence.attempted,
+    batches: persistence.batches,
+  });
+  return persistence;
+}
+
 async function persistNewsClustersLegacy(News, clusters, options = {}) {
   if (!News || typeof News.find !== 'function' || typeof News.bulkWrite !== 'function') {
     throw new TypeError('A News model is required');
@@ -586,20 +777,19 @@ async function persistNewsClustersIncremental(News, clusters, options = {}) {
 }
 
 async function persistNewsClusters(News, clusters, options = {}) {
-  if (!News || typeof News.find !== 'function' || typeof News.bulkWrite !== 'function') {
-    throw new TypeError('A News model is required');
-  }
-  if (!options.leaseOwner) return persistNewsClustersLegacy(News, clusters, options);
-  if (!Array.isArray(clusters)) throw new TypeError('clusters must be an array');
-  const rawArticleCount = clusters.reduce((total, cluster) => total + (Array.isArray(cluster) ? cluster.length : 0), 0);
-  const prepared = prepareClusters(clusters);
-  const articleCount = prepared.reduce((total, cluster) => total + cluster.articles.length, 0);
-  const skipped = rawArticleCount - articleCount;
-  if (!articleCount) {
-    return { attempted: 0, batches: 0, upserted: 0, modified: 0, inserted: 0, updated: 0, matched: 0, skipped, detached: 0, removed: 0 };
-  }
-  findIncomingSlugConflicts(prepared);
-  return persistNewsClustersTransactional(News, prepared, { ...options, skipped });
+  return persistNewsClustersAppendOnly(News, clusters, options);
+}
+
+async function persistNewsClustersLegacy(News, clusters, options = {}) {
+  return persistNewsClustersAppendOnly(News, clusters, options);
+}
+
+async function persistNewsClustersTransactional(News, clusters, options = {}) {
+  return persistNewsClustersAppendOnly(News, clusters, options);
+}
+
+async function persistNewsClustersIncremental(News, clusters, options = {}) {
+  return persistNewsClustersAppendOnly(News, clusters, options);
 }
 
 module.exports = {
@@ -607,6 +797,7 @@ module.exports = {
   persistNewsClustersLegacy,
   persistNewsClustersTransactional,
   persistNewsClustersIncremental,
+  persistNewsClustersAppendOnly,
   prepareClusters,
   stableClusterId,
   createArticleSlug,
