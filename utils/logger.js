@@ -3,7 +3,16 @@ const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 function compactValue(value) {
   if (value instanceof Error) return value.message;
   if (value && typeof value === 'object') return '[details hidden]';
-  return String(value ?? '').replace(/\\s+/g, ' ').trim();
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function cleanMessage(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/https?:\/\/\S+/g, 'website')
+    .replace(/\b(?:HTTP\s*)?\d{3}\b/g, 'request failed')
+    .replace(/\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/g, 'connection problem')
+    .trim();
 }
 
 function installCompactConsole() {
@@ -16,13 +25,10 @@ function installCompactConsole() {
         .filter((value) => !(value instanceof Error))
         .map(compactValue)
         .filter(Boolean)
+        .map(cleanMessage)
         .join(' ')
-        .replace(/https?:\\/\\/\\S+/g, 'website')
-        .replace(/\\b(?:HTTP\\s*)?\\d{3}\\b/g, 'request failed')
-        .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
-        .replace(/\\s+/g, ' ')
         .trim();
-      if (message) original(message.startsWith(emoji) ? message : `${emoji} ${message}`);
+      if (message) original(message.startsWith(emoji) ? message : emoji + ' ' + message);
     };
   }
 
@@ -45,19 +51,14 @@ function createLogger(options = {}) {
 
   function write(level, message, context = {}) {
     if (LEVELS[level] < threshold) return;
-    const plainMessage = String(message)
-      .replace(/\\s+/g, ' ')
-      .replace(/https?:\\/\\/\\S+/g, 'website')
-      .replace(/\\b(?:HTTP\\s*)?\\d{3}\\b/g, 'request failed')
-      .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
-      .trim();
+    const plainMessage = cleanMessage(message);
 
     if (pretty) {
       const source = context.source || context.sourceName;
-      const details = source ? ` · ${String(source).replace(/\\s+/g, ' ').trim()}` : '';
+      const details = source ? ' · ' + cleanMessage(source) : '';
       const prefix = { debug: '🔎', info: 'ℹ️', warn: '⚠️', error: '❌' }[level];
       const method = level === 'debug' ? 'log' : level;
-      (sink[method] || sink.log).call(sink, `${prefix} ${plainMessage}${details}`);
+      (sink[method] || sink.log).call(sink, prefix + ' ' + plainMessage + details);
       return;
     }
 
@@ -75,13 +76,13 @@ function createLogger(options = {}) {
     if (LEVELS.info < threshold) return;
     const line = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
     const details = Object.entries(context)
-      .map(([key, value]) => `${key}=${compactValue(value)}`)
+      .map(([key, value]) => key + '=' + compactValue(value))
       .join('  |  ');
     sink.log('');
-    sink.log(`┏${line}┓`);
-    sink.log(`┃ 🧠 ${String(title).toUpperCase()}`);
-    if (details) sink.log(`┃ 📊 ${details}`);
-    sink.log(`┗${line}┛`);
+    sink.log('┏' + line + '┓');
+    sink.log('┃ 🧠 ' + String(title).toUpperCase());
+    if (details) sink.log('┃ 📊 ' + details);
+    sink.log('┗' + line + '┛');
     sink.log('');
   }
 
