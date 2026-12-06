@@ -17,7 +17,7 @@ function cosineSimilarity(vecA, vecB) {
 function articleSortKey(article) {
   const identity = String(article.article_id || '');
   const source = String(article.source_id || article.source_name || '');
-  const text = preprocessText(String(article.title || '') + ' ' + String(article.description || ''));
+      const text = preprocessText(String(article.title || '') + ' ' + String(article.description || ''));
   return `${identity}\u0000${source}\u0000${text}`;
 }
 
@@ -86,7 +86,7 @@ async function getArticleEmbeddings(articles, extractor) {
   for (let start = 0; start < articles.length; start += batchSize) {
     const batch = articles.slice(start, start + batchSize);
     const batchEmbeddings = await Promise.all(batch.map(async (article) => {
-      const text = preprocessText(\`\${article.title || ''} \${article.description || ''}\`);
+      const text = preprocessText(String(article.title || '') + ' ' + String(article.description || ''));
       const output = await activeExtractor(text, { pooling: 'mean', normalize: true });
       if (!output?.data || typeof output.data.length !== 'number') {
         throw new Error('Embedding extractor returned an invalid embedding');
