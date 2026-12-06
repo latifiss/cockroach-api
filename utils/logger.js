@@ -67,14 +67,27 @@ function createLogger(options = {}) {
     (sink[method] || sink.log).call(sink, JSON.stringify(record));
   }
 
+  function banner(title, context = {}) {
+    if (LEVELS.info < threshold) return;
+    const line = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
+    const details = Object.entries(context)
+      .map(([key, value]) => `${key}=${compactValue(value)}`)
+      .join('  |  ');
+    sink.log('');
+    sink.log(`┏${line}┓`);
+    sink.log(`┃ 🧠 ${String(title).toUpperCase()}`);
+    if (details) sink.log(`┃ 📊 ${details}`);
+    sink.log(`┗${line}┛`);
+    sink.log('');
+  }
+
   return Object.freeze({
     debug: (message, context) => write('debug', message, context),
     info: (message, context) => write('info', message, context),
     warn: (message, context) => write('warn', message, context),
     error: (message, context) => write('error', message, context),
+    banner,
   });
 }
-
-installCompactConsole();
 
 module.exports = { createLogger, installCompactConsole };
