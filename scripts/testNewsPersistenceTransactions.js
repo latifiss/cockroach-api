@@ -83,27 +83,34 @@ async function run() {
   assert.equal(clusters.length, 1, 'Initial persistence should create exactly one cluster');
   assert.equal(countArticleOccurrences(clusters, firstArticle.article_id), 1);
 
-  const moved = await persistNewsClusters(SmokeNews, [[firstArticle, secondArticle]], {
+  const originalClusterId = clusters[0].cluster_id;
+  const appended = await persistNewsClusters(SmokeNews, [[firstArticle, secondArticle]], {
     leaseOwner: getPipelineLeaseOwner(),
     transactionBatchSize: 1,
+    matchThreshold: -1,
   });
-  assert.equal(moved.inserted, 1, 'Moving the article should create the replacement cluster');
-  assert.equal(moved.removed, 1, 'Moving the only article should remove its now-empty old cluster');
+  assert.equal(appended.inserted, 0, 'Appending to an existing cluster should not create a replacement cluster');
+  assert.equal(appended.updated, 1, 'The new article should be appended to the existing cluster');
+  assert.equal(appended.removed, 0, 'Append-only persistence must never remove an existing cluster');
 
   clusters = await readClusters();
-  assert.equal(clusters.length, 1, 'The old cluster should be removed after the move');
-  assert.equal(countArticleOccurrences(clusters, firstArticle.article_id), 1);
-  assert.equal(countArticleOccurrences(clusters, secondArticle.article_id), 1);
-  assert.equal(clusters[0].articles.length, 2, 'The replacement cluster should contain both articles');
+  assert.equal(clusters.length, 1, 'Appending must preserve the original cluster document');
+  assert.equal(clusters[0].cluster_id, originalClusterId, 'The original cluster identity must remain unchanged');
+  assert.equal(countArticleOccurrences(clusters, firstArticle.article_id), 1, 'The original article must remain in its original cluster');
+  assert.equal(countArticleOccurrences(clusters, secondArticle.article_id), 1, 'The new article must be appended exactly once');
+  assert.equal(clusters[0].articles.length, 2, 'The existing cluster should contain both articles');
 
   const repeated = await persistNewsClusters(SmokeNews, [[firstArticle, secondArticle]], {
     leaseOwner: getPipelineLeaseOwner(),
     transactionBatchSize: 1,
+    matchThreshold: -1,
   });
-  assert.equal(repeated.inserted, 0, 'Repeating the same reconciliation should not insert another cluster');
+  assert.equal(repeated.inserted, 0, 'Repeating the same input should not insert another cluster');
+  assert.equal(repeated.updated, 0, 'Repeating the same input should not append duplicate articles');
+  assert.equal(repeated.removed, 0, 'Repeated persistence must not remove clusters');
 
   clusters = await readClusters();
-  assert.equal(clusters.length, 1, 'Repeated reconciliation should remain idempotent');
+  assert.equal(clusters.length, 1, 'Repeated persistence should preserve the original cluster');
   assert.equal(countArticleOccurrences(clusters, firstArticle.article_id), 1);
   assert.equal(countArticleOccurrences(clusters, secondArticle.article_id), 1);
 
@@ -117,8 +124,8 @@ async function run() {
     checks: [
       'unique cluster and embedded slug indexes exist',
       'cluster persistence commits inside a MongoDB transaction',
-      'moving an article deletes its emptied previous cluster',
-      'each article belongs to exactly one cluster',
+      'existing article membership remains immutable while new articles append',
+      'each article remains in exactly one cluster',
       'repeated reconciliation is idempotent',
       'article slugs remain unique',
     ],
