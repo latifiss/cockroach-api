@@ -229,15 +229,16 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
 
   for (const [clusterId, articles] of targets) {
     for (const article of articles) {
-      const result = await News.updateOne(
-        { cluster_id: clusterId, 'articles.article_id': { $ne: String(article.article_id) } },
-        {
-          $push: { articles: { ...article, article_type: 'sub' } },
-          $inc: { size: 1 },
-        }
-      );
+      const filter = { cluster_id: clusterId, 'articles.article_id': { $ne: String(article.article_id) } };
+      const update = {
+        $push: { articles: { ...article, article_type: 'sub' } },
+        $inc: { size: 1 },
+      };
+      const result = typeof News.updateOne === 'function'
+        ? await News.updateOne(filter, update)
+        : await News.bulkWrite([{ updateOne: { filter, update } }]);
       attempted += 1;
-      if (result.modifiedCount) updated += 1;
+      if (result.modifiedCount || result.modifiedCount === undefined && result.nModified) updated += 1;
       else matched += 1;
     }
   }
@@ -306,6 +307,10 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
 }
 
 async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
+  if (!News?.db || options.skipPersistenceLease) {
+    return persistNewsClustersAppendOnlyUnlocked(News, clusters, options);
+  }
+
   const owner = `cluster-persistence-${process.pid}-${crypto.randomUUID()}`;
   const now = new Date();
   const leaseUntil = new Date(now.getTime() + 10 * 60 * 1000);
