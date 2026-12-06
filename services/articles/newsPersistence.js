@@ -132,7 +132,12 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   }
 
   findIncomingSlugConflicts(prepared);
-  const existingQuery = News.find({}, {\n    _id: 1,\n    cluster_id: 1,\n    representative_title: 1,\n    articles: 1,\n  });
+  const existingQuery = News.find({}, {
+    _id: 1,
+    cluster_id: 1,
+    representative_title: 1,
+    articles: 1,
+  });
   const existingDocuments = typeof existingQuery.lean === 'function'
     ? await existingQuery.lean()
     : await existingQuery;
