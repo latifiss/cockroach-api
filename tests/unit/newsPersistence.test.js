@@ -81,6 +81,8 @@ test('appends a new matching article without replacing existing cluster members'
     _id: 'stable-cluster',
     cluster_id: 'stable-cluster',
     representative_title: 'Same story',
+    anchor_embedding: [1, 0, 0],
+    source_ids: ['existing-source'],
     articles: [{
       article_id: 'existing-article',
       title: 'Same story',
@@ -91,7 +93,14 @@ test('appends a new matching article without replacing existing cluster members'
   };
   const updates = [];
   const model = {
-    find() { return { lean: async () => [existing] }; },
+    find(filter) {
+      const results = filter?.$text ? [existing] : [existing];
+      return {
+        sort() { return this; },
+        limit() { return this; },
+        lean: async () => results,
+      };
+    },
     async updateOne(filter, update) {
       updates.push({ filter, update });
       return { matchedCount: 1, modifiedCount: 1 };
@@ -109,6 +118,39 @@ test('appends a new matching article without replacing existing cluster members'
   assert.equal(updates[0].filter['articles.article_id'].$ne, 'new-article');
   assert.equal(updates[0].update.$push.articles.article_id, 'new-article');
   assert.equal(result.updated, 1);
+  assert.equal(result.detached, 0);
+  assert.equal(result.removed, 0);
+});
+
+test('limits matching reads to text-indexed candidates instead of scanning all clusters', async () => {
+  const incoming = article('incoming-article', 'Parliament approves new budget');
+  const queries = [];
+  const writes = [];
+  const model = {
+    find(filter, projection) {
+      queries.push(filter);
+      const results = filter?.$text ? [] : [];
+      return {
+        sort() { return this; },
+        limit() { return this; },
+        lean: async () => results,
+      };
+    },
+    async bulkWrite(operations) {
+      writes.push(...operations);
+      return { upsertedCount: 1, modifiedCount: 0, matchedCount: 0 };
+    },
+  };
+
+  const result = await persistNewsClusters(model, [[incoming]], {
+    embeddingExtractor: embeddingExtractor(),
+  });
+
+  assert.equal(queries.length, 2);
+  assert.ok(queries[1].$text);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].updateOne.update.$setOnInsert.anchor_embedding, [1, 0, 0]);
+  assert.equal(result.inserted, 1);
   assert.equal(result.detached, 0);
   assert.equal(result.removed, 0);
 });
