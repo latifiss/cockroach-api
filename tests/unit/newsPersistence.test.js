@@ -165,7 +165,9 @@ test('creates a new cluster for articles with no existing cluster to match', asy
     },
   };
 
-  const result = await persistNewsClusters(model, [[article('new-article')]]);
+  const result = await persistNewsClusters(model, [[article('new-article')]], {
+    embeddingExtractor: embeddingExtractor(),
+  });
 
   assert.equal(writes.length, 1);
   assert.equal(writes[0].updateOne.upsert, true);
