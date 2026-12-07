@@ -114,6 +114,51 @@ function findStoredSlugConflicts(existingDocuments, incomingIds, incomingSlugs) 
   return conflicts;
 }
 
+async function findLean(query, projection, limit = null) {
+  let cursor = query;
+  if (typeof cursor.sort === 'function') cursor = cursor.sort({ score: { $meta: 'textScore' } });
+  if (limit && typeof cursor.limit === 'function') cursor = cursor.limit(limit);
+  if (typeof cursor.lean === 'function') return cursor.lean();
+  return cursor;
+}
+
+async function ensureClusterSearchIndex(News) {
+  if (!News.collection || typeof News.collection.createIndex !== 'function') return;
+  if (!News._clusterAnchorTextIndexPromise) {
+    News._clusterAnchorTextIndexPromise = News.collection.createIndex(
+      { representative_title: 'text' },
+      { name: 'news_cluster_anchor_text' }
+    ).catch((error) => {
+      News._clusterAnchorTextIndexPromise = null;
+      throw error;
+    });
+  }
+  await News._clusterAnchorTextIndexPromise;
+}
+
+function searchTerms(article) {
+  return [...new Set(String(article.title || '')
+    .toLowerCase()
+    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')
+    .split(/\\s+/)
+    .filter((term) => term.length > 2))]
+    .slice(0, 12)
+    .join(' ');
+}
+
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }));
+  return results;
+}
+
 async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {}) {
   if (!News || typeof News.find !== 'function' || typeof News.bulkWrite !== 'function') {
     throw new TypeError('A News model is required');
@@ -132,34 +177,26 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   }
 
   findIncomingSlugConflicts(prepared);
-  const existingQuery = News.find({}, {
-    _id: 1,
+
+  const incomingIds = incoming.map((article) => String(article.article_id));
+  const incomingSlugs = incoming.map((article) => article.slug);
+  const assignmentQuery = News.find({
+    $or: [
+      { 'articles.article_id': { $in: incomingIds } },
+      { 'articles.slug': { $in: incomingSlugs } },
+    ],
+  }, {
     cluster_id: 1,
-    representative_title: 1,
-    articles: 1,
+    'articles.article_id': 1,
+    'articles.slug': 1,
   });
-  const existingDocuments = typeof existingQuery.lean === 'function'
-    ? await existingQuery.lean()
-    : await existingQuery;
+  const assignedDocuments = await findLean(assignmentQuery);
   const assignedIds = new Set();
   const existingSlugs = new Map();
-  const clustersWithAnchors = [];
-
-  for (const document of existingDocuments) {
-    const articles = Array.isArray(document.articles) ? document.articles : [];
-    for (const article of articles) {
+  for (const document of assignedDocuments) {
+    for (const article of document.articles || []) {
       if (article.article_id) assignedIds.add(String(article.article_id));
       if (article.slug) existingSlugs.set(article.slug, String(article.article_id || ''));
-    }
-    if (document.cluster_id && (document.representative_title || articles[0]?.title)) {
-      clustersWithAnchors.push({
-        document,
-        anchor: {
-          title: document.representative_title || articles[0].title,
-          description: articles[0]?.description || '',
-        },
-        sources: new Set(articles.map((article) => String(article.source_id || article.source_name || ''))),
-      });
     }
   }
 
@@ -190,42 +227,93 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
 
   const { getArticleEmbeddings, _test: { cosineSimilarity } } = require('../../utils/newsCluster');
   const threshold = options.matchThreshold ?? 0.7;
+  const startedAt = Date.now();
+  await ensureClusterSearchIndex(News);
+
+  const groupRepresentatives = freshGroups.map((group) => group.articles[0]);
+  const groupEmbeddings = await getArticleEmbeddings(groupRepresentatives, options.embeddingExtractor);
+  const candidateLists = await mapWithConcurrency(freshGroups, options.candidateQueryConcurrency ?? 12, async (group) => {
+    const terms = searchTerms(group.articles[0]);
+    if (!terms) return [];
+    const query = News.find(
+      { $text: { $search: terms } },
+      {
+        cluster_id: 1,
+        representative_title: 1,
+        anchor_embedding: 1,
+        source_ids: 1,
+        'articles.source_id': 1,
+        score: { $meta: 'textScore' },
+      }
+    );
+    return findLean(query, null, options.candidateLimit ?? 40);
+  });
+
+  const candidatesById = new Map();
+  for (const candidates of candidateLists) {
+    for (const candidate of candidates) {
+      if (candidate.cluster_id) candidatesById.set(String(candidate.cluster_id), candidate);
+    }
+  }
+
+  const missingEmbeddings = [...candidatesById.values()].filter(
+    (candidate) => !Array.isArray(candidate.anchor_embedding) || !candidate.anchor_embedding.length
+  );
+  if (missingEmbeddings.length) {
+    const anchors = missingEmbeddings.map((candidate) => ({
+      title: candidate.representative_title || candidate.articles?.[0]?.title || '',
+      description: candidate.articles?.[0]?.description || '',
+    }));
+    const embeddings = await getArticleEmbeddings(anchors, options.embeddingExtractor);
+    await mapWithConcurrency(missingEmbeddings, options.embeddingWriteConcurrency ?? 12, async (candidate, index) => {
+      candidate.anchor_embedding = embeddings[index];
+      candidate.source_ids = [...new Set([
+        ...(candidate.source_ids || []),
+        ...(candidate.articles || []).map((article) => article.source_id).filter(Boolean).map(String),
+      ])];
+      await News.updateOne(
+        { cluster_id: candidate.cluster_id, $or: [{ anchor_embedding: { $exists: false } }, { anchor_embedding: { $size: 0 } }] },
+        { $set: { anchor_embedding: candidate.anchor_embedding, source_ids: candidate.source_ids } }
+      );
+    });
+  }
+
   const targets = new Map();
   const newGroups = new Map();
-
-  if (clustersWithAnchors.length) {
-    const anchors = clustersWithAnchors.map((item) => item.anchor);
-    const groupRepresentatives = freshGroups.map((group) => group.articles[0]);
-    const [anchorEmbeddings, groupEmbeddings] = await Promise.all([
-      getArticleEmbeddings(anchors, options.embeddingExtractor),
-      getArticleEmbeddings(groupRepresentatives, options.embeddingExtractor),
-    ]);
-
-    freshGroups.forEach((group, groupIndex) => {
-      const groupSources = group.articles.map((article) => String(article.source_id || article.source_name || ''));
-      let bestIndex = -1;
-      let bestScore = threshold;
-      for (let anchorIndex = 0; anchorIndex < clustersWithAnchors.length; anchorIndex += 1) {
-        const candidate = clustersWithAnchors[anchorIndex];
-        if (groupSources.some((source) => source && candidate.sources.has(source))) continue;
-        const score = cosineSimilarity(groupEmbeddings[groupIndex], anchorEmbeddings[anchorIndex]);
-        if (score > bestScore) {
-          bestScore = score;
-          bestIndex = anchorIndex;
-        }
+  freshGroups.forEach((group, groupIndex) => {
+    const groupSources = group.articles.map((article) => String(article.source_id || article.source_name || '')).filter(Boolean);
+    let bestClusterId = null;
+    let bestScore = threshold;
+    for (const candidate of candidateLists[groupIndex]) {
+      const candidateSources = new Set([
+        ...(candidate.source_ids || []),
+        ...(candidate.articles || []).map((article) => String(article.source_id || article.source_name || '')).filter(Boolean),
+      ]);
+      if (groupSources.some((source) => candidateSources.has(source))) continue;
+      const anchorEmbedding = candidate.anchor_embedding || candidatesById.get(String(candidate.cluster_id))?.anchor_embedding;
+      const score = cosineSimilarity(groupEmbeddings[groupIndex], anchorEmbedding);
+      if (score > bestScore) {
+        bestScore = score;
+        bestClusterId = candidate.cluster_id;
       }
-      if (bestIndex >= 0) {
-        const clusterId = clustersWithAnchors[bestIndex].document.cluster_id;
-        if (!targets.has(clusterId)) targets.set(clusterId, []);
-        targets.get(clusterId).push(...group.articles);
-        for (const source of groupSources) clustersWithAnchors[bestIndex].sources.add(source);
-      } else {
-        newGroups.set(stableClusterId(group.articles), group.articles);
-      }
-    });
-  } else {
-    for (const group of freshGroups) newGroups.set(stableClusterId(group.articles), group.articles);
-  }
+    }
+    if (bestClusterId) {
+      if (!targets.has(bestClusterId)) targets.set(bestClusterId, []);
+      targets.get(bestClusterId).push(...group.articles);
+    } else {
+      newGroups.set(stableClusterId(group.articles), {
+        articles: group.articles,
+        anchorEmbedding: groupEmbeddings[groupIndex],
+        sourceIds: groupSources,
+      });
+    }
+  });
+  options.logger?.debug('Cluster candidates resolved', {
+    incomingGroups: freshGroups.length,
+    candidateClusters: candidatesById.size,
+    legacyAnchorsBackfilled: missingEmbeddings.length,
+    matchingDurationMs: Date.now() - startedAt,
+  });
 
   let inserted = 0;
   let updated = 0;
@@ -236,8 +324,10 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     for (const article of articles) {
       options.assertLease?.();
       const filter = { cluster_id: clusterId, 'articles.article_id': { $ne: String(article.article_id) } };
+      const sourceId = String(article.source_id || article.source_name || '');
       const update = {
         $push: { articles: { ...article, article_type: 'sub' } },
+        $addToSet: sourceId ? { source_ids: sourceId } : {},
         $inc: { size: 1 },
       };
       const result = typeof News.updateOne === 'function'
@@ -249,8 +339,8 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     }
   }
 
-  const operations = [...newGroups].map(([clusterId, articles]) => {
-    const normalized = articles.map((article, index) => ({
+  const operations = [...newGroups].map(([clusterId, group]) => {
+    const normalized = group.articles.map((article, index) => ({
       ...article,
       article_type: index === 0 ? 'main' : 'sub',
     }));
@@ -266,6 +356,8 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
             size: normalized.length,
             representative_title: getRepresentativeTitle(normalized) || normalized[0].title,
             average_relevance: averageRelevance,
+            anchor_embedding: group.anchorEmbedding,
+            source_ids: group.sourceIds,
             articles: normalized,
           },
         },
