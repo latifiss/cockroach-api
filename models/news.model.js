@@ -42,12 +42,15 @@ const NewsSchema = new mongoose.Schema(
     size: { type: Number, default: 0 },
     representative_title: { type: String },
     average_relevance: { type: Number, default: 0 },
+    anchor_embedding: { type: [Number], default: undefined },
+    source_ids: [{ type: String }],
     articles: { type: [articleSchema], default: [] },
   },
   { timestamps: true }
 );
 
 NewsSchema.index({ average_relevance: -1, updatedAt: -1 });
+NewsSchema.index({ representative_title: 'text' }, { name: 'news_cluster_anchor_text' });
 NewsSchema.index({ 'articles.source_tags': 1, updatedAt: -1 }, { background: false });
 
 module.exports = mongoose.models.News || mongoose.model('News', NewsSchema);

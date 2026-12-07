@@ -69,6 +69,7 @@ async function run() {
         const articles = Array.isArray(cluster.articles) ? cluster.articles : [];
         let repairedInCluster = 0;
 
+        const scoreUpdates = [];
         const updatedArticles = articles.map((article) => {
           if (typeof article.relevance_score === 'number') return article;
 
@@ -79,6 +80,7 @@ async function run() {
           }
 
           repairedInCluster += 1;
+          scoreUpdates.push({ articleId: String(article.article_id), score });
           return { ...article, relevance_score: score };
         });
 
@@ -96,18 +98,22 @@ async function run() {
             ).toFixed(3))
           : 0;
 
+        const set = { average_relevance: averageRelevance };
+        const arrayFilters = [];
+        scoreUpdates.forEach(({ articleId, score }, index) => {
+          const identifier = `article${index}`;
+          set[`articles.$[${identifier}].relevance_score`] = score;
+          arrayFilters.push({
+            [`${identifier}.article_id`]: articleId,
+            [`${identifier}.relevance_score`]: { $exists: false },
+          });
+        });
+
         operations.push({
           updateOne: {
-            filter: {
-              _id: cluster._id,
-              articles: { $elemMatch: { relevance_score: { $exists: false } } },
-            },
-            update: {
-              $set: {
-                articles: updatedArticles,
-                average_relevance: averageRelevance,
-              },
-            },
+            filter: { _id: cluster._id },
+            update: { $set: set },
+            arrayFilters,
           },
         });
       }
