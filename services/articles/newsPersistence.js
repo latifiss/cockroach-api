@@ -138,9 +138,9 @@ async function ensureClusterSearchIndex(News) {
 function searchTerms(article) {
   return [...new Set(String(article.title || '')
     .toLowerCase()
-    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')
-    .split(/\\s+/)
-    .filter((term) => term.length > 2))]
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((term) => term.length > 2 && !new Set(['about', 'after', 'also', 'been', 'before', 'being', 'between', 'could', 'from', 'have', 'into', 'more', 'other', 'over', 'same', 'said', 'says', 'that', 'their', 'there', 'these', 'they', 'this', 'through', 'under', 'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would']).has(term)))]
     .slice(0, 12)
     .join(' ');
 }
