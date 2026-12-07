@@ -300,6 +300,13 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     if (bestClusterId) {
       if (!targets.has(bestClusterId)) targets.set(bestClusterId, []);
       targets.get(bestClusterId).push(...group.articles);
+      const selectedCandidate = candidatesById.get(String(bestClusterId));
+      if (selectedCandidate) {
+        selectedCandidate.source_ids = [...new Set([
+          ...(selectedCandidate.source_ids || []),
+          ...groupSources,
+        ])];
+      }
     } else {
       newGroups.set(stableClusterId(group.articles), {
         articles: group.articles,
