@@ -17,7 +17,7 @@ function cosineSimilarity(vecA, vecB) {
 function articleSortKey(article) {
   const identity = String(article.article_id || '');
   const source = String(article.source_id || article.source_name || '');
-  const text = preprocessText(`${article.title || ''} ${article.description || ''}`);
+      const text = preprocessText(String(article.title || '') + ' ' + String(article.description || ''));
   return `${identity}\u0000${source}\u0000${text}`;
 }
 
@@ -77,23 +77,30 @@ function preprocessText(text) {
     .trim();
 }
 
-async function clusterWithExtractor(articles, threshold, extractor) {
+async function getArticleEmbeddings(articles, extractor) {
+  if (!Array.isArray(articles)) throw new TypeError('articles must be an array');
+  const activeExtractor = extractor || await getExtractor();
   const embeddings = [];
   const batchSize = 32;
 
   for (let start = 0; start < articles.length; start += batchSize) {
     const batch = articles.slice(start, start + batchSize);
     const batchEmbeddings = await Promise.all(batch.map(async (article) => {
-      const text = preprocessText(`${article.title || ''} ${article.description || ''}`);
-      const output = await extractor(text, { pooling: 'mean', normalize: true });
+      const text = preprocessText(String(article.title || '') + ' ' + String(article.description || ''));
+      const output = await activeExtractor(text, { pooling: 'mean', normalize: true });
       if (!output?.data || typeof output.data.length !== 'number') {
         throw new Error('Embedding extractor returned an invalid embedding');
       }
-      return output.data;
+      return Array.from(output.data);
     }));
     embeddings.push(...batchEmbeddings);
   }
 
+  return embeddings;
+}
+
+async function clusterWithExtractor(articles, threshold, extractor) {
+  const embeddings = await getArticleEmbeddings(articles, extractor);
   return clusterArticles(articles, embeddings, threshold);
 }
 
@@ -111,5 +118,6 @@ async function clusterNewsArticles(articles, threshold = 0.7) {
 
 module.exports = {
   clusterNewsArticles,
-  _test: { cosineSimilarity, clusterArticles, preprocessText, clusterWithExtractor },
+  getArticleEmbeddings,
+  _test: { cosineSimilarity, clusterArticles, preprocessText, clusterWithExtractor, getArticleEmbeddings },
 };

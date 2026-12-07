@@ -5,9 +5,11 @@ on:
     branches:
       - main
       - feature/news-aggregation-intelligence
+      - fix/immutable-news-cluster-membership
   pull_request:
     branches:
       - main
+      - feature/news-aggregation-intelligence
 
 jobs:
   test:
@@ -27,4 +29,6 @@ jobs:
       - name: Install dependencies
         run: npm install --ignore-scripts
       - name: Run tests
-        run: npm test
+        env:
+          LOG_LEVEL: off
+        run: npm test -- --test-concurrency=1

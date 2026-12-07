@@ -1,19 +1,17 @@
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 
 function compactValue(value) {
-  if (value instanceof Error) {
-    return `${value.name}: ${value.message}`;
-  }
-  if (value && typeof value === 'object') {
-    const compact = Object.fromEntries(
-      Object.entries(value)
-        .filter(([key]) => !['stack', 'cause'].includes(key))
-        .map(([key, item]) => [key, item instanceof Error ? `${item.name}: ${item.message}` : item])
-    );
-    return JSON.stringify(compact);
-  }
+  if (value instanceof Error) return value.message;
+  if (value && typeof value === 'object') return '[details hidden]';
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function cleanMessage(value) {
   return String(value ?? '')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/https?:\/\/\S+/g, 'website')
+    .replace(/\b(?:HTTP\s*)?\d{3}\b/g, 'request failed')
+    .replace(/\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/g, 'connection problem')
     .trim();
 }
 
@@ -23,9 +21,14 @@ function installCompactConsole() {
   for (const [method, emoji] of [['error', '❌'], ['warn', '⚠️']]) {
     const original = console[method].bind(console);
     console[method] = (...args) => {
-      const message = args.map(compactValue).filter(Boolean).join(' | ');
-      const prefix = message.startsWith(emoji) ? '' : `${emoji} `;
-      original(`${prefix}${message}`);
+      const message = args
+        .filter((value) => !(value instanceof Error))
+        .map(compactValue)
+        .filter(Boolean)
+        .map(cleanMessage)
+        .join(' ')
+        .trim();
+      if (message) original(message.startsWith(emoji) ? message : emoji + ' ' + message);
     };
   }
 
@@ -42,29 +45,45 @@ function serializeError(error) {
 
 function createLogger(options = {}) {
   const requestedLevel = String(options.level || process.env.LOG_LEVEL || 'info').toLowerCase();
-  const threshold = LEVELS[requestedLevel] ?? LEVELS.info;
+  const threshold = requestedLevel === 'off' ? Infinity : LEVELS[requestedLevel] ?? LEVELS.info;
   const sink = options.sink || console;
   const pretty = options.pretty !== false;
 
   function write(level, message, context = {}) {
     if (LEVELS[level] < threshold) return;
+    const plainMessage = cleanMessage(message);
+
     if (pretty) {
-      const details = Object.entries(context)
-        .map(([key, value]) => `${key}: ${compactValue(value)}`)
-        .join(' | ');
+      const source = context.source || context.sourceName;
+      const details = source ? ' · ' + cleanMessage(source) : '';
       const prefix = { debug: '🔎', info: 'ℹ️', warn: '⚠️', error: '❌' }[level];
       const method = level === 'debug' ? 'log' : level;
-      (sink[method] || sink.log).call(sink, `${prefix} ${String(message).replace(/\\s+/g, ' ').trim()}${details ? ` — ${details}` : ''}`);
+      (sink[method] || sink.log).call(sink, prefix + ' ' + plainMessage + details);
       return;
     }
+
     const record = {
       timestamp: new Date().toISOString(),
       level,
-      message: String(message).replace(/\\s+/g, ' ').trim(),
+      message: plainMessage,
       ...Object.fromEntries(Object.entries(context).map(([key, value]) => [key, serializeError(value)])),
     };
     const method = level === 'debug' ? 'log' : level;
     (sink[method] || sink.log).call(sink, JSON.stringify(record));
+  }
+
+  function banner(title, context = {}) {
+    if (LEVELS.info < threshold) return;
+    const line = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
+    const details = Object.entries(context)
+      .map(([key, value]) => key + '=' + compactValue(value))
+      .join('  |  ');
+    sink.log('');
+    sink.log('┏' + line + '┓');
+    sink.log('┃ 🧠 ' + String(title).toUpperCase());
+    if (details) sink.log('┃ 📊 ' + details);
+    sink.log('┗' + line + '┛');
+    sink.log('');
   }
 
   return Object.freeze({
@@ -72,9 +91,8 @@ function createLogger(options = {}) {
     info: (message, context) => write('info', message, context),
     warn: (message, context) => write('warn', message, context),
     error: (message, context) => write('error', message, context),
+    banner,
   });
 }
-
-installCompactConsole();
 
 module.exports = { createLogger, installCompactConsole };
