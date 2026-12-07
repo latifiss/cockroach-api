@@ -116,7 +116,6 @@ function findStoredSlugConflicts(existingDocuments, incomingIds, incomingSlugs) 
 
 async function findLean(query, projection, limit = null) {
   let cursor = query;
-  if (typeof cursor.sort === 'function') cursor = cursor.sort({ score: { $meta: 'textScore' } });
   if (limit && typeof cursor.limit === 'function') cursor = cursor.limit(limit);
   if (typeof cursor.lean === 'function') return cursor.lean();
   return cursor;
@@ -235,7 +234,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   const candidateLists = await mapWithConcurrency(freshGroups, options.candidateQueryConcurrency ?? 12, async (group) => {
     const terms = searchTerms(group.articles[0]);
     if (!terms) return [];
-    const query = News.find(
+    let query = News.find(
       { $text: { $search: terms } },
       {
         cluster_id: 1,
@@ -246,6 +245,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
         score: { $meta: 'textScore' },
       }
     );
+    if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
     return findLean(query, null, options.candidateLimit ?? 40);
   });
 
@@ -327,9 +327,9 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       const sourceId = String(article.source_id || article.source_name || '');
       const update = {
         $push: { articles: { ...article, article_type: 'sub' } },
-        $addToSet: sourceId ? { source_ids: sourceId } : {},
         $inc: { size: 1 },
       };
+      if (sourceId) update.$addToSet = { source_ids: sourceId };
       const result = typeof News.updateOne === 'function'
         ? await News.updateOne(filter, update)
         : await News.bulkWrite([{ updateOne: { filter, update } }]);
