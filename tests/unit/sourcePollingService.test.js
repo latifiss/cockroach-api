@@ -10,4 +10,5 @@ test('source polling service exposes its initial operational state', () => {
   assert.ok(status.sourceCount > 0);
   assert.equal(status.activePolls, 0);
   assert.equal(status.pollIntervalMs, 5 * 60 * 1000);
+  assert.equal(status.sourcePollConcurrency, 8);
 });
