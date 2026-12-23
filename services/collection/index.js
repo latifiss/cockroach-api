@@ -59,7 +59,7 @@ async function collectCanonicalArticles(options = {}) {
 
   let sourcePersistenceQueue = Promise.resolve();
   const run = await withCleanScraperErrors(() => runCollection(registry, {
-    concurrency: options.concurrency ?? registry.length,
+    concurrency: options.concurrency ?? config.collectionConcurrency,
     timeoutMs: options.timeoutMs ?? config.collectionTimeoutMs,
     retryAttempts: options.retryAttempts ?? config.collectionRetryAttempts,
     retryDelayMs: options.retryDelayMs ?? config.collectionRetryDelayMs,
