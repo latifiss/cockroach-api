@@ -6,13 +6,14 @@ test('bulkWriteInBatches divides operations into sequential batches and aggregat
   const calls = [];
   const model = {
     async bulkWrite(batch, options) {
-      calls.push({ size: batch.length, ordered: options.ordered });
+      calls.push({ size: batch.length, ordered: options.ordered, maxTimeMS: options.maxTimeMS });
       return { upsertedCount: batch.length, modifiedCount: 2 };
     },
   };
-  const result = await bulkWriteInBatches(model, Array.from({ length: 7 }, (_, index) => index), { batchSize: 3 });
+  const result = await bulkWriteInBatches(model, Array.from({ length: 7 }, (_, index) => index), { batchSize: 3, maxTimeMS: 30000 });
   assert.deepEqual(calls.map((call) => call.size), [3, 3, 1]);
   assert.ok(calls.every((call) => call.ordered === false));
+  assert.ok(calls.every((call) => call.maxTimeMS === 30000));
   assert.equal(result.attempted, 7);
   assert.equal(result.batches, 3);
   assert.equal(result.upserted, 7);

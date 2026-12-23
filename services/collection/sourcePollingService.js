@@ -42,6 +42,7 @@ let recoveryRetryTimer = null;
 let sourcePollingLeaseTimer = null;
 let metricsPublishTimer = null;
 let intelligenceStage = 'idle';
+let intelligenceStageHeartbeatAt = null;
 let lastQueueTriggeredAt = null;
 let lastBatchStartedAt = null;
 let lastBatchCompletedAt = null;
@@ -63,6 +64,7 @@ function getPollingMetrics() {
     pendingIntelligenceArticles: pendingArticleIds.size,
     mongoPersistence: getMongoPersistenceStatus(),
     intelligenceStage,
+    intelligenceStageHeartbeatAt,
     lastQueueTriggeredAt,
     lastBatchStartedAt,
     lastBatchCompletedAt,
@@ -155,7 +157,7 @@ function scheduleIntelligence(articleIds) {
   }, INTELLIGENCE_DEBOUNCE_MS);
 }
 
-async function processIntelligenceQueue() {
+async function processIntelligenceQueueInternal() {
   if (stopped || pendingArticleIds.size === 0) return;
   const queuedIds = pendingArticleIds.take();
   retryArticleIds = queuedIds;
@@ -244,6 +246,30 @@ async function processIntelligenceQueue() {
   });
 
   if (pendingArticleIds.size) scheduleIntelligence([]);
+}
+
+async function processIntelligenceQueue() {
+  if (stopped || pendingArticleIds.size === 0) return;
+  intelligenceStageHeartbeatAt = new Date();
+  const heartbeatTimer = setInterval(() => {
+    intelligenceStageHeartbeatAt = new Date();
+    scheduleMetricsPublish();
+    logger.debug('Intelligence batch heartbeat', {
+      stage: intelligenceStage,
+      elapsedMs: lastBatchStartedAt ? Date.now() - new Date(lastBatchStartedAt).getTime() : null,
+      pendingArticles: pendingArticleIds.size,
+      retryArticles: retryArticleIds.length,
+    });
+  }, 15000);
+  heartbeatTimer.unref?.();
+
+  try {
+    await processIntelligenceQueueInternal();
+  } finally {
+    clearInterval(heartbeatTimer);
+    intelligenceStageHeartbeatAt = null;
+    scheduleMetricsPublish();
+  }
 }
 
 function enqueueSourcePoll(source) {

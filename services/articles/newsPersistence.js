@@ -4,6 +4,7 @@ const { createCanonicalArticleSlug } = require('./canonicalArticle');
 const { getRepresentativeTitle } = require('../../utils/representativeTitle');
 const { bulkWriteInBatches } = require('../../utils/bulkWrite');
 const SchedulerLease = require('../../models/schedulerLease.model');
+const CLUSTER_DB_OPERATION_MAX_TIME_MS = 30000;
 
 function articleCompleteness(article) {
   return ['description', 'content', 'image_url', 'canonical_url', 'published_at'].reduce(
@@ -116,9 +117,32 @@ function findStoredSlugConflicts(existingDocuments, incomingIds, incomingSlugs) 
 
 async function findLean(query, projection, limit = null) {
   let cursor = query;
+  if (typeof cursor.maxTimeMS === 'function') cursor = cursor.maxTimeMS(CLUSTER_DB_OPERATION_MAX_TIME_MS);
   if (limit && typeof cursor.limit === 'function') cursor = cursor.limit(limit);
   if (typeof cursor.lean === 'function') return cursor.lean();
   return cursor;
+}
+
+async function runPersistenceStep(options, step, details, operation) {
+  const startedAt = Date.now();
+  options.logger?.info('Cluster persistence step started', { step, ...details });
+  try {
+    const result = await operation();
+    options.logger?.info('Cluster persistence step completed', {
+      step,
+      ...details,
+      durationMs: Date.now() - startedAt,
+    });
+    return result;
+  } catch (error) {
+    options.logger?.error('Cluster persistence step failed', {
+      step,
+      ...details,
+      durationMs: Date.now() - startedAt,
+      error,
+    });
+    throw error;
+  }
 }
 
 async function ensureClusterSearchIndex(News) {
@@ -126,7 +150,7 @@ async function ensureClusterSearchIndex(News) {
   if (!News._clusterAnchorTextIndexPromise) {
     News._clusterAnchorTextIndexPromise = News.collection.createIndex(
       { representative_title: 'text' },
-      { name: 'news_cluster_anchor_text' }
+      { name: 'news_cluster_anchor_text', maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS }
     ).catch((error) => {
       News._clusterAnchorTextIndexPromise = null;
       throw error;
@@ -189,7 +213,12 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     'articles.article_id': 1,
     'articles.slug': 1,
   });
-  const assignedDocuments = await findLean(assignmentQuery);
+  const assignedDocuments = await runPersistenceStep(
+    options,
+    'find_existing_article_assignments',
+    { incomingArticles: incoming.length },
+    () => findLean(assignmentQuery)
+  );
   const assignedIds = new Set();
   const existingSlugs = new Map();
   for (const document of assignedDocuments) {
@@ -227,11 +256,20 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   const { getArticleEmbeddings, _test: { cosineSimilarity } } = require('../../utils/newsCluster');
   const threshold = options.matchThreshold ?? 0.7;
   const startedAt = Date.now();
-  await ensureClusterSearchIndex(News);
+  await runPersistenceStep(options, 'ensure_text_index', {}, () => ensureClusterSearchIndex(News));
 
   const groupRepresentatives = freshGroups.map((group) => group.articles[0]);
-  const groupEmbeddings = await getArticleEmbeddings(groupRepresentatives, options.embeddingExtractor);
-  const candidateLists = await mapWithConcurrency(freshGroups, options.candidateQueryConcurrency ?? 12, async (group) => {
+  const groupEmbeddings = await runPersistenceStep(
+    options,
+    'generate_incoming_embeddings',
+    { groups: groupRepresentatives.length },
+    () => getArticleEmbeddings(groupRepresentatives, options.embeddingExtractor)
+  );
+  const candidateLists = await runPersistenceStep(
+    options,
+    'load_text_candidates',
+    { groups: freshGroups.length, concurrency: options.candidateQueryConcurrency ?? 12 },
+    () => mapWithConcurrency(freshGroups, options.candidateQueryConcurrency ?? 12, async (group) => {
     const terms = searchTerms(group.articles[0]);
     if (!terms) return [];
     let query = News.find(
@@ -247,7 +285,8 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     );
     if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
     return findLean(query, null, options.candidateLimit ?? 40);
-  });
+    })
+  );
 
   const candidatesById = new Map();
   for (const candidates of candidateLists) {
@@ -264,8 +303,17 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       title: candidate.representative_title || candidate.articles?.[0]?.title || '',
       description: candidate.articles?.[0]?.description || '',
     }));
-    const embeddings = await getArticleEmbeddings(anchors, options.embeddingExtractor);
-    await mapWithConcurrency(missingEmbeddings, options.embeddingWriteConcurrency ?? 12, async (candidate, index) => {
+    const embeddings = await runPersistenceStep(
+      options,
+      'generate_legacy_anchor_embeddings',
+      { candidates: anchors.length },
+      () => getArticleEmbeddings(anchors, options.embeddingExtractor)
+    );
+    await runPersistenceStep(
+      options,
+      'backfill_legacy_anchor_embeddings',
+      { candidates: missingEmbeddings.length, concurrency: options.embeddingWriteConcurrency ?? 12 },
+      () => mapWithConcurrency(missingEmbeddings, options.embeddingWriteConcurrency ?? 12, async (candidate, index) => {
       candidate.anchor_embedding = embeddings[index];
       candidate.source_ids = [...new Set([
         ...(candidate.source_ids || []),
@@ -273,9 +321,11 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       ])];
       await News.updateOne(
         { cluster_id: candidate.cluster_id, $or: [{ anchor_embedding: { $exists: false } }, { anchor_embedding: { $size: 0 } }] },
-        { $set: { anchor_embedding: candidate.anchor_embedding, source_ids: candidate.source_ids } }
+        { $set: { anchor_embedding: candidate.anchor_embedding, source_ids: candidate.source_ids } },
+        { maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS }
       );
-    });
+      })
+    );
   }
 
   const targets = new Map();
@@ -326,10 +376,9 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   let updated = 0;
   let matched = 0;
   let attempted = 0;
-
+  const appendOperations = [];
   for (const [clusterId, articles] of targets) {
     for (const article of articles) {
-      options.assertLease?.();
       const filter = { cluster_id: clusterId, 'articles.article_id': { $ne: String(article.article_id) } };
       const sourceId = String(article.source_id || article.source_name || '');
       const update = {
@@ -337,14 +386,47 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
         $inc: { size: 1 },
       };
       if (sourceId) update.$addToSet = { source_ids: sourceId };
-      const result = typeof News.updateOne === 'function'
-        ? await News.updateOne(filter, update)
-        : await News.bulkWrite([{ updateOne: { filter, update } }]);
-      attempted += 1;
-      if (result.modifiedCount || result.modifiedCount === undefined && result.nModified) updated += 1;
-      else matched += 1;
+      appendOperations.push({ updateOne: { filter, update } });
     }
   }
+
+  const appendStartedAt = Date.now();
+  options.logger?.info('Cluster article appends started', {
+    targetClusters: targets.size,
+    articles: appendOperations.length,
+  });
+
+  if (appendOperations.length) {
+    const appendResult = await bulkWriteInBatches(News, appendOperations, {
+      batchSize: options.appendBatchSize ?? 100,
+      maxRetries: options.maxRetries ?? 2,
+      retryDelayMs: options.retryDelayMs ?? 500,
+      ordered: false,
+      maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS,
+      onBatchStart: ({ batch, batches, batchSize }) => {
+        options.assertLease?.();
+        options.logger?.info('Cluster append batch started', { batch, batches, batchSize });
+      },
+      onRetry: ({ batch, batches, attempt, error }) => options.logger?.warn(
+        'Retrying cluster append batch',
+        { batch, batches, retry: attempt, error: error.message }
+      ),
+      onBatchComplete: ({ batch, batches, batchSize, totals }) => options.logger?.info(
+        'Cluster append batch completed',
+        { batch, batches, batchSize, modified: totals.modified, matched: totals.matched }
+      ),
+    });
+    attempted += appendResult.attempted;
+    updated += appendResult.modified;
+    matched += Math.max(0, appendResult.matched - appendResult.modified);
+  }
+
+  options.logger?.info('Cluster article appends completed', {
+    attempted,
+    updated,
+    matched,
+    durationMs: Date.now() - appendStartedAt,
+  });
 
   const operations = [...newGroups].map(([clusterId, group]) => {
     const normalized = group.articles.map((article, index) => ({
@@ -380,9 +462,14 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       maxRetries: options.maxRetries ?? 2,
       retryDelayMs: options.retryDelayMs ?? 500,
       ordered: false,
+      maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS,
       onRetry: ({ batch, batches, attempt, error }) => options.logger?.warn(
         'Retrying append-only news-cluster batch',
         { batch, batches, retry: attempt, error: error.message }
+      ),
+      onBatchComplete: ({ batch, batches, batchSize, totals }) => options.logger?.info(
+        'Cluster insert batch completed',
+        { batch, batches, batchSize, upserted: totals.upserted, matched: totals.matched }
       ),
     });
     inserted += result.upserted;
@@ -424,21 +511,25 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
   const leaseModel = options.leaseModel || SchedulerLease;
   const now = new Date();
   const leaseUntil = new Date(now.getTime() + leaseDurationMs);
-  const acquired = await leaseModel.findOneAndUpdate(
-    { _id: leaseId, lease_until: { $lte: now } },
-    { $set: { owner, acquired_at: now, lease_until: leaseUntil } },
-    { new: true }
-  ).lean();
+  const acquired = await runPersistenceStep(options, 'acquire_cluster_persistence_lease', { leaseId }, () => {
+    let query = leaseModel.findOneAndUpdate(
+      { _id: leaseId, lease_until: { $lte: now } },
+      { $set: { owner, acquired_at: now, lease_until: leaseUntil } },
+      { new: true }
+    );
+    if (typeof query.maxTimeMS === 'function') query = query.maxTimeMS(CLUSTER_DB_OPERATION_MAX_TIME_MS);
+    return query.lean();
+  });
 
   let ownsLease = acquired?.owner === owner;
   if (!ownsLease) {
     try {
-      await leaseModel.create({
+      await runPersistenceStep(options, 'create_cluster_persistence_lease', { leaseId }, () => leaseModel.create({
         _id: leaseId,
         owner,
         acquired_at: now,
         lease_until: leaseUntil,
-      });
+      }));
       ownsLease = true;
     } catch (error) {
       if (error.code !== 11000) throw error;
@@ -463,8 +554,9 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
   const renewalTimer = setInterval(() => {
     if (renewalInFlight || leaseLost) return;
     renewalInFlight = leaseModel.updateOne(
-      { _id: leaseId, owner },
-      { $set: { lease_until: new Date(Date.now() + leaseDurationMs) } }
+      { _id: leaseId, owner, lease_until: { $gt: new Date() } },
+      { $set: { lease_until: new Date(Date.now() + leaseDurationMs) } },
+      { maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS }
     ).then((result) => {
       if (!(result.matchedCount || result.n)) leaseLost = true;
     }).catch((error) => {
@@ -484,11 +576,39 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
     });
   } finally {
     clearInterval(renewalTimer);
-    if (renewalInFlight) await renewalInFlight;
-    await leaseModel.updateOne(
+    if (renewalInFlight) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, options.leaseShutdownWaitMs ?? 5000);
+        renewalInFlight.then(
+          () => { clearTimeout(timer); resolve(); },
+          () => { clearTimeout(timer); resolve(); }
+        );
+      });
+    }
+    let releaseTimedOut = false;
+    const releasePromise = leaseModel.updateOne(
       { _id: leaseId, owner },
-      { $set: { lease_until: new Date() } }
-    ).catch((error) => options.logger?.error('Failed to release news-cluster persistence lease', { error }));
+      { $set: { lease_until: new Date() } },
+      { maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS }
+    ).catch((error) => {
+      options.logger?.error('Failed to release news-cluster persistence lease', { error });
+    });
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        releaseTimedOut = true;
+        resolve();
+      }, options.leaseReleaseWaitMs ?? 5000);
+      releasePromise.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (releaseTimedOut) {
+      options.logger?.warn('Cluster persistence lease release exceeded its shutdown wait; lease will expire automatically', {
+        leaseId,
+        waitMs: options.leaseReleaseWaitMs ?? 5000,
+      });
+    }
   }
 }
 

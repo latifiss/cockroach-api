@@ -6,15 +6,21 @@ on:
       - main
       - feature/news-aggregation-intelligence
       - fix/immutable-news-cluster-membership
+      - fix/bounded-cluster-persistence-lease
   pull_request:
     branches:
       - main
       - feature/news-aggregation-intelligence
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

@@ -91,21 +91,21 @@ test('appends a new matching article without replacing existing cluster members'
       slug: createArticleSlug(article('existing-article')),
     }],
   };
-  const updates = [];
+  const writes = [];
   const model = {
     find(filter) {
       const results = filter?.$text ? [existing] : [existing];
       return {
         sort() { return this; },
         limit() { return this; },
+        maxTimeMS() { return this; },
         lean: async () => results,
       };
     },
-    async updateOne(filter, update) {
-      updates.push({ filter, update });
-      return { matchedCount: 1, modifiedCount: 1 };
+    async bulkWrite(operations) {
+      writes.push(...operations);
+      return { matchedCount: operations.length, modifiedCount: operations.length, upsertedCount: 0 };
     },
-    async bulkWrite() { throw new Error('No new cluster should be created'); },
   };
 
   const result = await persistNewsClusters(model, [[article('new-article')]], {
@@ -113,10 +113,10 @@ test('appends a new matching article without replacing existing cluster members'
     matchThreshold: 0.7,
   });
 
-  assert.equal(updates.length, 1);
-  assert.equal(updates[0].filter.cluster_id, 'stable-cluster');
-  assert.equal(updates[0].filter['articles.article_id'].$ne, 'new-article');
-  assert.equal(updates[0].update.$push.articles.article_id, 'new-article');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].updateOne.filter.cluster_id, 'stable-cluster');
+  assert.equal(writes[0].updateOne.filter['articles.article_id'].$ne, 'new-article');
+  assert.equal(writes[0].updateOne.update.$push.articles.article_id, 'new-article');
   assert.equal(result.updated, 1);
   assert.equal(result.detached, 0);
   assert.equal(result.removed, 0);
