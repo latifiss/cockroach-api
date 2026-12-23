@@ -15,7 +15,6 @@ const feedRouter = require('./routes/news/feed.routes');
 const articleRouter = require('./routes/news/articles.routes');
 const newsRouter = require('./routes/news/news.routes');
 const operationsRouter = require('./routes/operations.routes');
-const { intelligencePipelineJob } = require('./jobs/intelligencePipeline.job');
 const { startSourcePolling, stopSourcePolling, getDistributedSourcePollingStatus } = require('./services/collection/sourcePollingService');
 
 if (cluster.isPrimary) {
@@ -93,7 +92,6 @@ if (cluster.isPrimary) {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info('API worker shutting down', { signal, pid: process.pid });
-    intelligencePipelineJob.stop();
     await stopSourcePolling().catch((error) => logger.error('Source polling shutdown failed', { error }));
     if (server) await new Promise((resolve) => server.close(resolve));
     await mongoose.disconnect();

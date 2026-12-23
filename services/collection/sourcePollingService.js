@@ -23,7 +23,7 @@ const { createIntelligenceArticleQueue } = require('./intelligenceArticleQueue')
 
 const logger = createLogger();
 const POLL_INTERVAL_MS = Math.max(30000, Number.parseInt(process.env.SOURCE_POLL_INTERVAL_MS, 10) || 5 * 60 * 1000);
-const SOURCE_POLL_CONCURRENCY = Math.max(1, Number.parseInt(process.env.SOURCE_POLL_CONCURRENCY, 10) || 6);
+const SOURCE_POLL_CONCURRENCY = loadRuntimeConfig().collectionConcurrency;
 const INTELLIGENCE_DEBOUNCE_MS = Math.max(1000, Number.parseInt(process.env.INTELLIGENCE_DEBOUNCE_MS, 10) || 10000);
 const INTELLIGENCE_LOOKBACK_HOURS = Math.max(1, Number.parseInt(process.env.INTELLIGENCE_LOOKBACK_HOURS, 10) || 6);
 const INTELLIGENCE_ARTICLE_LIMIT = Math.max(100, Number.parseInt(process.env.INTELLIGENCE_ARTICLE_LIMIT, 10) || 1000);
