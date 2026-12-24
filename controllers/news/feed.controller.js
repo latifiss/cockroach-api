@@ -6,6 +6,7 @@ const { createLogger } = require('../../utils/logger');
 const logger = createLogger();
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_REFRESH_MAX_TIME_MS = Math.max(1000, Number.parseInt(process.env.CACHE_REFRESH_MAX_TIME_MS, 10) || 4 * 60 * 1000);
+const CACHE_REFRESH_BATCH_SIZE = Math.max(10, Number.parseInt(process.env.CACHE_REFRESH_BATCH_SIZE, 10) || 100);
 let cacheRefreshPromise = null;
 let cachedNews = {
   clusters: [],
@@ -26,30 +27,50 @@ async function updateNewsCache() {
   if (cacheRefreshPromise) return cacheRefreshPromise;
 
   cacheRefreshPromise = (async () => {
+    const startedAt = Date.now();
+    let cursor;
     try {
-      const storedClusters = await News.find()
+      cursor = News.find({}, { articles: 1, _id: 0 })
         .sort({ average_relevance: -1, updatedAt: -1 })
         .maxTimeMS(CACHE_REFRESH_MAX_TIME_MS)
         .allowDiskUse(true)
-        .lean();
-      const clusters = storedClusters.map((cluster) => cluster.articles || []);
-      cachedNews = {
+        .lean()
+        .cursor({ batchSize: CACHE_REFRESH_BATCH_SIZE });
+
+      const clusters = [];
+      let articleCount = 0;
+
+      for await (const storedCluster of cursor) {
+        const articles = storedCluster.articles || [];
+        clusters.push(articles);
+        articleCount += articles.length;
+      }
+
+      const refreshedCache = {
         clusters,
         lastUpdated: new Date(),
         expiration: CACHE_TTL_MS,
       };
+
+      cachedNews = refreshedCache;
       logger.info('Persisted news feed cache refreshed', {
         clusters: clusters.length,
-        articles: clusters.reduce((sum, cluster) => sum + cluster.length, 0),
+        articles: articleCount,
+        durationMs: Date.now() - startedAt,
+        batchSize: CACHE_REFRESH_BATCH_SIZE,
+        projectedFields: ['articles'],
       });
       return cachedNews;
     } catch (error) {
       logger.error('Persisted news feed cache refresh failed; retaining previous cache', {
         maxTimeMs: CACHE_REFRESH_MAX_TIME_MS,
+        batchSize: CACHE_REFRESH_BATCH_SIZE,
+        durationMs: Date.now() - startedAt,
         error,
       });
       throw error;
     } finally {
+      if (cursor) await cursor.close().catch(() => {});
       cacheRefreshPromise = null;
     }
   })();
