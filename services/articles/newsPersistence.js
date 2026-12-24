@@ -125,22 +125,22 @@ async function findLean(query, projection, limit = null) {
 
 async function runPersistenceStep(options, step, details, operation) {
   const startedAt = Date.now();
-  options.logger?.info('Cluster persistence step started', { step, ...details });
+  const detailText = Object.entries(details || {})
+    .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
+    .map(([key, value]) => `${key}=${value}`)
+    .join(' ');
+  const suffix = detailText ? ` ${detailText}` : '';
+  options.logger?.info(`Cluster persistence step started [${step}]${suffix}`);
   try {
     const result = await operation();
-    options.logger?.info('Cluster persistence step completed', {
-      step,
-      ...details,
-      durationMs: Date.now() - startedAt,
-    });
+    options.logger?.info(
+      `Cluster persistence step completed [${step}] durationMs=${Date.now() - startedAt}${suffix}`
+    );
     return result;
   } catch (error) {
-    options.logger?.error('Cluster persistence step failed', {
-      step,
-      ...details,
-      durationMs: Date.now() - startedAt,
-      error,
-    });
+    options.logger?.error(
+      `Cluster persistence step failed [${step}] durationMs=${Date.now() - startedAt} error=${error.message || error}${suffix}`
+    );
     throw error;
   }
 }
@@ -169,14 +169,17 @@ function searchTerms(article) {
     .join(' ');
 }
 
-async function mapWithConcurrency(items, concurrency, mapper) {
+async function mapWithConcurrency(items, concurrency, mapper, onProgress) {
   const results = new Array(items.length);
   let nextIndex = 0;
+  let completed = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
     while (nextIndex < items.length) {
       const index = nextIndex;
       nextIndex += 1;
       results[index] = await mapper(items[index], index);
+      completed += 1;
+      onProgress?.(completed, items.length);
     }
   }));
   return results;
@@ -269,23 +272,37 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     options,
     'load_text_candidates',
     { groups: freshGroups.length, concurrency: options.candidateQueryConcurrency ?? 12 },
-    () => mapWithConcurrency(freshGroups, options.candidateQueryConcurrency ?? 12, async (group) => {
-    const terms = searchTerms(group.articles[0]);
-    if (!terms) return [];
-    let query = News.find(
-      { $text: { $search: terms } },
-      {
-        cluster_id: 1,
-        representative_title: 1,
-        anchor_embedding: 1,
-        source_ids: 1,
-        'articles.source_id': 1,
-        score: { $meta: 'textScore' },
-      }
-    );
-    if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
-    return findLean(query, null, options.candidateLimit ?? 40);
-    })
+    () => {
+      const candidateQueryStartedAt = Date.now();
+      return mapWithConcurrency(
+        freshGroups,
+        options.candidateQueryConcurrency ?? 12,
+        async (group) => {
+          const terms = searchTerms(group.articles[0]);
+          if (!terms) return [];
+          let query = News.find(
+            { $text: { $search: terms } },
+            {
+              cluster_id: 1,
+              representative_title: 1,
+              anchor_embedding: 1,
+              source_ids: 1,
+              'articles.source_id': 1,
+              score: { $meta: 'textScore' },
+            }
+          );
+          if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
+          return findLean(query, null, options.candidateLimit ?? 40);
+        },
+        (completed, total) => {
+          if (completed % 25 === 0 || completed === total) {
+            options.logger?.info(
+              `Cluster candidate query progress completed=${completed} total=${total} durationMs=${Date.now() - candidateQueryStartedAt}`
+            );
+          }
+        }
+      );
+    }
   );
 
   const candidatesById = new Map();
