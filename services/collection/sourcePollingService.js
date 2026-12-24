@@ -227,13 +227,11 @@ async function processIntelligenceQueueInternal() {
     removed: persistence.removed,
   });
   retryArticleIds = [];
-  intelligenceStage = 'refreshing_cache';
-  scheduleMetricsPublish();
-  await updateNewsCache().catch((error) => logger.error('Incremental news cache refresh failed; API workers will refresh on demand', { error }));
-
   intelligenceStage = 'idle';
   lastBatchCompletedAt = new Date();
   scheduleMetricsPublish();
+
+  updateNewsCache().catch((error) => logger.error('Incremental news cache refresh failed; API workers will refresh on demand', { error }));
 
   logger.banner('INTELLIGENCE BATCH COMPLETED', {
     queuedArticles: queuedIds.length,
