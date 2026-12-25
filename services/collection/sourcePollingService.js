@@ -411,17 +411,35 @@ async function acquireSourcePollingLease() {
   }
 }
 
+let sourcePollingLeaseExpiresAt = null;
+
 async function renewSourcePollingLease() {
   const now = new Date();
+  const nextExpiry = new Date(now.getTime() + SOURCE_POLLING_LEASE_DURATION_MS);
   const result = await SchedulerLease.updateOne(
     {
       _id: SOURCE_POLLING_LEASE_ID,
       owner: sourcePollingOwner,
       lease_until: { $gt: now },
     },
-    { $set: { lease_until: new Date(now.getTime() + SOURCE_POLLING_LEASE_DURATION_MS) } }
+    { $set: { lease_until: nextExpiry } }
   );
-  return result.matchedCount === 1;
+  const renewed = result.matchedCount === 1;
+  if (renewed) sourcePollingLeaseExpiresAt = nextExpiry;
+  return renewed;
+}
+
+function stopSchedulingAfterLeaseLoss(message, error) {
+  stopped = true;
+  for (const timer of sourcePollingTimers.values()) clearInterval(timer);
+  sourcePollingTimers.clear();
+  if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
+  sourcePollingLeaseTimer = null;
+  if (error) {
+    logger.error(message, { error });
+  } else {
+    logger.error(message);
+  }
 }
 
 async function startSourcePolling() {
@@ -431,22 +449,24 @@ async function startSourcePolling() {
 
   started = true;
   stopped = false;
+  sourcePollingLeaseExpiresAt = new Date(Date.now() + SOURCE_POLLING_LEASE_DURATION_MS);
   sourcePollingLeaseTimer = setInterval(() => {
     renewSourcePollingLease()
       .then((renewed) => {
-        if (renewed) return;
-        stopped = true;
-        for (const timer of sourcePollingTimers.values()) clearInterval(timer);
-        sourcePollingTimers.clear();
-        if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
-        logger.error('Source polling lease was lost; this instance will stop scheduling publisher polls');
+        if (!renewed) {
+          stopSchedulingAfterLeaseLoss('Source polling lease was lost; this instance will stop scheduling publisher polls');
+          return;
+        }
       })
       .catch((error) => {
-        stopped = true;
-        for (const timer of sourcePollingTimers.values()) clearInterval(timer);
-        sourcePollingTimers.clear();
-        if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
-        logger.error('Source polling lease renewal failed; this instance will stop scheduling publisher polls', { error });
+        if (sourcePollingLeaseExpiresAt && Date.now() < sourcePollingLeaseExpiresAt.getTime()) {
+          logger.warn('Source polling lease renewal temporarily failed; retrying before lease expiry', {
+            error,
+            leaseExpiresAt: sourcePollingLeaseExpiresAt.toISOString(),
+          });
+          return;
+        }
+        stopSchedulingAfterLeaseLoss('Source polling lease expired after renewal failures; this instance will stop scheduling publisher polls', error);
       });
   }, SOURCE_POLLING_LEASE_RENEWAL_MS);
   sourcePollingLeaseTimer.unref();
