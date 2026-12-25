@@ -169,7 +169,7 @@ const TITLE_STOP_WORDS = new Set([
 function readPositiveIntegerOption(value, fallback, name) {
   const parsed = value === undefined || value === '' ? fallback : Number(value);
   if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(\`Invalid \${name}: expected a positive integer\`);
+    throw new Error(`Invalid ${name}: expected a positive integer`);
   }
   return parsed;
 }
@@ -177,8 +177,8 @@ function readPositiveIntegerOption(value, fallback, name) {
 function normalizedTitleTerms(title) {
   return [...new Set(String(title || '')
     .toLowerCase()
-    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')
-    .split(/\\s+/)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
     .filter((term) => term.length > 2 && !TITLE_STOP_WORDS.has(term)))];
 }
 
