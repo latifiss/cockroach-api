@@ -301,7 +301,16 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     },
     async () => {
       const candidateQueryStartedAt = Date.now();
-      const candidateLimit = options.candidateLimit ?? 40;
+      const candidateLimit = readPositiveIntegerOption(
+        options.candidateLimit,
+        40,
+        'CLUSTER_CANDIDATE_LIMIT'
+      );
+      const candidateQueryConcurrency = readPositiveIntegerOption(
+        options.candidateQueryConcurrency,
+        4,
+        'CLUSTER_CANDIDATE_QUERY_CONCURRENCY'
+      );
       const candidateBatchSize = readPositiveIntegerOption(
         options.candidateBatchSize ?? process.env.CLUSTER_CANDIDATE_BATCH_SIZE,
         10,
@@ -312,7 +321,6 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
         1000,
         'CLUSTER_CANDIDATE_POOL_LIMIT'
       );
-      const candidateQueryConcurrency = options.candidateQueryConcurrency ?? 4;
       const candidateBatches = [];
 
       for (let start = 0; start < freshGroups.length; start += candidateBatchSize) {

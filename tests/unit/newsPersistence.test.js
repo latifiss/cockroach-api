@@ -164,6 +164,56 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
   assert.equal(result.removed, 0);
 });
 
+test('splits saturated candidate batches instead of truncating the shared candidate pool', async () => {
+  const first = article('article-1', 'Infrastructure investment');
+  const second = article('article-2', 'Semiconductor manufacturing');
+  const candidateFor = (clusterId, title, sourceId) => ({
+    cluster_id: clusterId,
+    representative_title: title,
+    anchor_embedding: [1, 0, 0],
+    source_ids: [sourceId],
+    articles: [],
+  });
+  let candidateQueries = 0;
+  const writes = [];
+  const model = {
+    find(filter) {
+      if (filter?.$text) {
+        candidateQueries += 1;
+        const query = filter.$text.$search;
+        const isCombined = query.includes('infrastructure') && query.includes('semiconductor');
+        const results = isCombined
+          ? [candidateFor('filler', 'Unrelated cluster', 'source-filler')]
+          : query.includes('infrastructure')
+            ? [candidateFor('cluster-infrastructure', 'Infrastructure investment approved', 'source-a')]
+            : [candidateFor('cluster-semiconductor', 'Semiconductor manufacturing expands', 'source-b')];
+        return {
+          limit() { return this; },
+          maxTimeMS() { return this; },
+          lean: async () => isCombined ? [...results, ...Array.from({ length: 3 }, (_, index) => candidateFor(`overflow-${index}`, 'Other unrelated', `other-${index}`))] : results,
+        };
+      }
+      return { lean: async () => [] };
+    },
+    async bulkWrite(operations) {
+      writes.push(...operations);
+      return { matchedCount: operations.length, modifiedCount: operations.length, upsertedCount: 0 };
+    },
+  };
+
+  await persistNewsClusters(model, [[first], [second]], {
+    embeddingExtractor: embeddingExtractor(),
+    candidateBatchSize: 2,
+    candidatePoolLimit: 4,
+  });
+
+  assert.equal(candidateQueries, 3);
+  assert.deepEqual(
+    writes.map((operation) => operation.updateOne.filter.cluster_id).sort(),
+    ['cluster-infrastructure', 'cluster-semiconductor']
+  );
+});
+
 test('batches candidate retrieval and routes each group to title-matching clusters', async () => {
   const first = article('article-1', 'Infrastructure investment');
   const second = article('article-2', 'Semiconductor manufacturing');
