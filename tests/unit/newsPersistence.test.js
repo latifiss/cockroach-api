@@ -123,7 +123,7 @@ test('appends a new matching article without replacing existing cluster members'
 });
 
 test('limits matching reads to text-indexed candidates instead of scanning all clusters', async () => {
-  const incoming = article('incoming-article', 'Parliament approves new budget');
+  const incoming = article('incoming-article', 'Government officials announce unprecedented infrastructure investment following parliamentary negotiations today');
   const queries = [];
   const writes = [];
   const model = {
@@ -148,6 +148,10 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
 
   assert.equal(queries.length, 2);
   assert.ok(queries[1].$text);
+  const candidateTerms = queries[1].$text.$search.split(/\\s+/);
+  assert.ok(candidateTerms.length <= 6);
+  assert.ok(candidateTerms.includes('infrastructure'));
+  assert.ok(candidateTerms.includes('parliamentary'));
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].updateOne.update.$setOnInsert.anchor_embedding, [1, 0, 0]);
   assert.equal(result.inserted, 1);
