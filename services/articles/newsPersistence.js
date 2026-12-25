@@ -275,15 +275,19 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   const candidateLists = await runPersistenceStep(
     options,
     'load_text_candidates',
-    { groups: freshGroups.length, concurrency: options.candidateQueryConcurrency ?? 12 },
+    { groups: freshGroups.length, concurrency: options.candidateQueryConcurrency ?? 4 },
     () => {
       const candidateQueryStartedAt = Date.now();
+      const candidateQueryCache = new Map();
+      const candidateFailures = [];
       return mapWithConcurrency(
         freshGroups,
-        options.candidateQueryConcurrency ?? 12,
+        options.candidateQueryConcurrency ?? 4,
         async (group) => {
           const terms = searchTerms(group.articles[0]);
           if (!terms) return [];
+          if (candidateQueryCache.has(terms)) return candidateQueryCache.get(terms);
+          const candidateQueryPromise = (async () => {
           let query = News.find(
             { $text: { $search: terms } },
             {
@@ -295,8 +299,16 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
               score: { $meta: 'textScore' },
             }
           );
-          if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
           return findLean(query, null, options.candidateLimit ?? 40);
+          })().catch((error) => {
+            candidateFailures.push({ terms, error: error.message || String(error) });
+            options.logger?.error(
+              `Cluster candidate query failed terms="${terms}" error=${error.message || error}`
+            );
+            return [];
+          });
+          candidateQueryCache.set(terms, candidateQueryPromise);
+          return candidateQueryPromise;
         },
         (completed, total) => {
           if (completed % 25 === 0 || completed === total) {
@@ -305,7 +317,18 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
             );
           }
         }
-      );
+      ).then((lists) => {
+        if (candidateFailures.length) {
+          const error = new Error(`Cluster candidate searches failed (${candidateFailures.length})`);
+          error.code = 'NEWS_CLUSTER_CANDIDATE_QUERY_FAILED';
+          error.failures = candidateFailures;
+          throw error;
+        }
+        options.logger?.info(
+          `Cluster candidate search completed groups=${freshGroups.length} uniqueQueries=${candidateQueryCache.size} durationMs=${Date.now() - candidateQueryStartedAt}`
+        );
+        return lists;
+      });
     }
   );
 

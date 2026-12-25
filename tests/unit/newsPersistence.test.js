@@ -159,6 +159,63 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
   assert.equal(result.removed, 0);
 });
 
+test('coalesces identical candidate searches within one persistence batch', async () => {
+  let candidateQueries = 0;
+  const model = {
+    find(filter) {
+      if (filter?.$text) {
+        candidateQueries += 1;
+        return {
+          maxTimeMS() { return this; },
+          limit() { return this; },
+          lean: async () => [],
+        };
+      }
+      return { lean: async () => [] };
+    },
+    async bulkWrite(operations) {
+      return { upsertedCount: operations.length, modifiedCount: 0, matchedCount: 0 };
+    },
+  };
+
+  await persistNewsClusters(model, [
+    [article('article-1', 'Infrastructure parliamentary investment')],
+    [article('article-2', 'Infrastructure parliamentary investment')],
+  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2 });
+
+  assert.equal(candidateQueries, 1);
+});
+
+test('fails candidate persistence safely and reports candidate-query failures', async () => {
+  const logs = [];
+  const logger = {
+    info(message) { logs.push(message); },
+    error(message) { logs.push(message); },
+    debug() {},
+    warn() {},
+  };
+  const model = {
+    find(filter) {
+      if (filter?.$text) {
+        return { lean: async () => { throw new Error('candidate timeout'); } };
+      }
+      return { lean: async () => [] };
+    },
+    async bulkWrite() {
+      throw new Error('Candidate failures must stop persistence before writes');
+    },
+  };
+
+  await assert.rejects(
+    persistNewsClusters(model, [[article('article-1', 'Infrastructure parliamentary investment')]], {
+      embeddingExtractor: embeddingExtractor(),
+      logger,
+    }),
+    (error) => error.code === 'NEWS_CLUSTER_CANDIDATE_QUERY_FAILED'
+  );
+  assert.ok(logs.some((line) => /Cluster candidate query failed/.test(line)));
+});
+
 test('creates a new cluster for articles with no existing cluster to match', async () => {
   const writes = [];
   const model = {

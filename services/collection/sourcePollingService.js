@@ -218,7 +218,10 @@ async function processIntelligenceQueueInternal() {
   intelligenceStage = 'persisting_clusters';
   logger.debug('Incremental news cluster persistence started', { clusters: clusters.length });
   scheduleMetricsPublish();
-  const persistence = await persistNewsClustersIncremental(News, clusters, { logger });
+  const persistence = await persistNewsClustersIncremental(News, clusters, {
+    logger,
+    candidateQueryConcurrency: loadRuntimeConfig().clusterCandidateConcurrency,
+  });
   logger.debug('Cluster persistence finished', {
     attempted: persistence.attempted,
     inserted: persistence.inserted,
