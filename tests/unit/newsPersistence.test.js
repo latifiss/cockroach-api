@@ -164,6 +164,64 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
   assert.equal(result.removed, 0);
 });
 
+test('batches candidate retrieval and routes each group to title-matching clusters', async () => {
+  const first = article('article-1', 'Infrastructure investment');
+  const second = article('article-2', 'Semiconductor manufacturing');
+  const candidates = [
+    {
+      cluster_id: 'cluster-infrastructure',
+      representative_title: 'Infrastructure investment approved',
+      anchor_embedding: [1, 0, 0],
+      source_ids: ['existing-source-1'],
+      articles: [],
+    },
+    {
+      cluster_id: 'cluster-semiconductor',
+      representative_title: 'Semiconductor manufacturing expands',
+      anchor_embedding: [1, 0, 0],
+      source_ids: ['existing-source-2'],
+      articles: [],
+    },
+  ];
+  let candidateQueries = 0;
+  const writes = [];
+  const model = {
+    find(filter) {
+      if (filter?.$text) {
+        candidateQueries += 1;
+        assert.match(filter.$text.$search, /infrastructure/);
+        assert.match(filter.$text.$search, /semiconductor/);
+        return {
+          limit() { return this; },
+          maxTimeMS() { return this; },
+          lean: async () => candidates,
+        };
+      }
+      return { lean: async () => [] };
+    },
+    async bulkWrite(operations) {
+      writes.push(...operations);
+      return {
+        matchedCount: operations.length,
+        modifiedCount: operations.length,
+        upsertedCount: 0,
+      };
+    },
+  };
+
+  await persistNewsClusters(model, [[first], [second]], {
+    embeddingExtractor: embeddingExtractor(),
+    candidateBatchSize: 2,
+    candidatePoolLimit: 100,
+  });
+
+  assert.equal(candidateQueries, 1);
+  assert.deepEqual(
+    writes.map((operation) => operation.updateOne.filter.cluster_id).sort(),
+    ['cluster-infrastructure', 'cluster-semiconductor']
+  );
+});
+
 test('coalesces identical candidate searches within one persistence batch', async () => {
   let candidateQueries = 0;
   const model = {
@@ -186,7 +244,7 @@ test('coalesces identical candidate searches within one persistence batch', asyn
   await persistNewsClusters(model, [
     [article('article-1', 'Infrastructure parliamentary investment')],
     [article('article-2', 'Infrastructure parliamentary investment')],
-  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2 });
+  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2, candidateBatchSize: 1 });
 
   assert.equal(candidateQueries, 1);
 });

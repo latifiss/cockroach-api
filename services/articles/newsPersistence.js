@@ -159,12 +159,23 @@ async function ensureClusterSearchIndex(News) {
   await News._clusterAnchorTextIndexPromise;
 }
 
-function searchTerms(article) {
-  const terms = [...new Set(String(article.title || '')
+const TITLE_STOP_WORDS = new Set([
+  'about', 'after', 'also', 'been', 'before', 'being', 'between', 'could',
+  'from', 'have', 'into', 'more', 'other', 'over', 'same', 'said', 'says',
+  'that', 'their', 'there', 'these', 'they', 'this', 'through', 'under',
+  'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would',
+]);
+
+function normalizedTitleTerms(title) {
+  return [...new Set(String(title || '')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((term) => term.length > 2 && !new Set(['about', 'after', 'also', 'been', 'before', 'being', 'between', 'could', 'from', 'have', 'into', 'more', 'other', 'over', 'same', 'said', 'says', 'that', 'their', 'there', 'these', 'they', 'this', 'through', 'under', 'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would']).has(term)))];
+    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')
+    .split(/\\s+/)
+    .filter((term) => term.length > 2 && !TITLE_STOP_WORDS.has(term)))];
+}
+
+function searchTerms(article) {
+  const terms = normalizedTitleTerms(article.title);
   const distinctiveTerms = new Set(
     [...terms]
       .sort((left, right) => right.length - left.length)
@@ -275,61 +286,158 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   const candidateLists = await runPersistenceStep(
     options,
     'load_text_candidates',
-    { groups: freshGroups.length, concurrency: options.candidateQueryConcurrency ?? 4 },
-    () => {
+    {
+      groups: freshGroups.length,
+      concurrency: options.candidateQueryConcurrency ?? 4,
+      batchSize: options.candidateBatchSize ?? Number(process.env.CLUSTER_CANDIDATE_BATCH_SIZE || 10),
+    },
+    async () => {
       const candidateQueryStartedAt = Date.now();
+      const candidateLimit = options.candidateLimit ?? 40;
+      const candidateBatchSize = options.candidateBatchSize
+        ?? Number(process.env.CLUSTER_CANDIDATE_BATCH_SIZE || 10);
+      const candidatePoolLimit = options.candidatePoolLimit
+        ?? Number(process.env.CLUSTER_CANDIDATE_POOL_LIMIT || 1000);
+      const candidateQueryConcurrency = options.candidateQueryConcurrency ?? 4;
+      const candidateBatches = [];
+
+      for (let start = 0; start < freshGroups.length; start += candidateBatchSize) {
+        candidateBatches.push(freshGroups.slice(start, start + candidateBatchSize).map((group, offset) => ({
+          index: start + offset,
+          terms: searchTerms(group.articles[0]),
+        })));
+      }
+
       const candidateQueryCache = new Map();
       const candidateFailures = [];
-      return mapWithConcurrency(
-        freshGroups,
-        options.candidateQueryConcurrency ?? 4,
-        async (group) => {
-          const terms = searchTerms(group.articles[0]);
-          if (!terms) return [];
-          if (candidateQueryCache.has(terms)) return candidateQueryCache.get(terms);
-          const candidateQueryPromise = (async () => {
+      const projection = {
+        cluster_id: 1,
+        representative_title: 1,
+        anchor_embedding: 1,
+        source_ids: 1,
+        'articles.source_id': 1,
+      };
+
+      const querySingleGroup = (terms) => {
+        if (candidateQueryCache.has(terms)) return candidateQueryCache.get(terms);
+        const promise = (async () => {
           let query = News.find(
             { $text: { $search: terms } },
-            {
-              cluster_id: 1,
-              representative_title: 1,
-              anchor_embedding: 1,
-              source_ids: 1,
-              'articles.source_id': 1,
-              score: { $meta: 'textScore' },
-            }
+            { ...projection, score: { $meta: 'textScore' } }
           );
-          if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
-          return findLean(query, null, options.candidateLimit ?? 40);
-          })().catch((error) => {
-            candidateFailures.push({ terms, error: error.message || String(error) });
+          if (typeof query.sort === 'function') {
+            query = query.sort({ score: { $meta: 'textScore' } });
+          }
+          return findLean(query, null, candidateLimit);
+        })();
+        candidateQueryCache.set(terms, promise);
+        return promise;
+      };
+
+      const rankCandidatesForGroup = (groupTerms, candidates) => {
+        const terms = new Set(groupTerms.split(/\\s+/).filter(Boolean));
+        return candidates
+          .map((candidate) => {
+            const candidateTerms = new Set(normalizedTitleTerms(candidate.representative_title));
+            let overlap = 0;
+            for (const term of terms) {
+              if (candidateTerms.has(term)) overlap += 1;
+            }
+            return { candidate, overlap };
+          })
+          .filter(({ overlap }) => overlap > 0)
+          .sort((left, right) => (
+            right.overlap - left.overlap
+            || String(left.candidate.cluster_id).localeCompare(String(right.candidate.cluster_id))
+          ))
+          .slice(0, candidateLimit)
+          .map(({ candidate }) => candidate);
+      };
+
+      const loadCandidateBatch = async (batch) => {
+        const searchable = batch.filter((group) => group.terms);
+        if (!searchable.length) {
+          return batch.map(({ index }) => ({ index, candidates: [] }));
+        }
+        if (searchable.length === 1) {
+          const group = searchable[0];
+          return [{ index: group.index, candidates: await querySingleGroup(group.terms) }];
+        }
+
+        const unionTerms = [...new Set(searchable.flatMap(({ terms }) => terms.split(/\\s+/)))];
+        let query = News.find(
+          { $text: { $search: unionTerms.join(' ') } },
+          projection
+        );
+        const candidates = await findLean(query, null, candidatePoolLimit);
+
+        if (candidates.length >= candidatePoolLimit) {
+          const midpoint = Math.ceil(batch.length / 2);
+          const left = await loadCandidateBatch(batch.slice(0, midpoint));
+          const right = await loadCandidateBatch(batch.slice(midpoint));
+          return [...left, ...right];
+        }
+
+        const rankedCache = new Map();
+        return Promise.all(batch.map(async (group) => {
+          if (!group.terms) return { index: group.index, candidates: [] };
+          if (!rankedCache.has(group.terms)) {
+            rankedCache.set(group.terms, rankCandidatesForGroup(group.terms, candidates));
+          }
+          let groupCandidates = rankedCache.get(group.terms);
+          if (!groupCandidates.length) {
+            groupCandidates = await querySingleGroup(group.terms);
+            rankedCache.set(group.terms, groupCandidates);
+          }
+          return { index: group.index, candidates: groupCandidates };
+        }));
+      };
+
+      const processedBatches = await mapWithConcurrency(
+        candidateBatches,
+        candidateQueryConcurrency,
+        async (batch, batchIndex) => {
+          try {
+            return await loadCandidateBatch(batch);
+          } catch (error) {
+            candidateFailures.push({
+              batch: batchIndex + 1,
+              groups: batch.length,
+              error: error.message || String(error),
+            });
             options.logger?.error(
-              `Cluster candidate query failed terms="${terms}" error=${error.message || error}`
+              `Cluster candidate batch failed batch=${batchIndex + 1} groups=${batch.length} error=${error.message || error}`
             );
-            return [];
-          });
-          candidateQueryCache.set(terms, candidateQueryPromise);
-          return candidateQueryPromise;
+            return batch.map(({ index }) => ({ index, candidates: [] }));
+          }
         },
         (completed, total) => {
-          if (completed % 25 === 0 || completed === total) {
+          if (completed % 5 === 0 || completed === total) {
             options.logger?.info(
-              `Cluster candidate query progress completed=${completed} total=${total} durationMs=${Date.now() - candidateQueryStartedAt}`
+              `Cluster candidate batch progress completed=${completed} total=${total} durationMs=${Date.now() - candidateQueryStartedAt}`
             );
           }
         }
-      ).then((lists) => {
-        if (candidateFailures.length) {
-          const error = new Error(`Cluster candidate searches failed (${candidateFailures.length})`);
-          error.code = 'NEWS_CLUSTER_CANDIDATE_QUERY_FAILED';
-          error.failures = candidateFailures;
-          throw error;
-        }
-        options.logger?.info(
-          `Cluster candidate search completed groups=${freshGroups.length} uniqueQueries=${candidateQueryCache.size} durationMs=${Date.now() - candidateQueryStartedAt}`
+      );
+
+      if (candidateFailures.length) {
+        const error = new Error(
+          `Cluster candidate searches failed (${candidateFailures.length} batches)`
         );
-        return lists;
-      });
+        error.code = 'NEWS_CLUSTER_CANDIDATE_QUERY_FAILED';
+        error.failures = candidateFailures;
+        throw error;
+      }
+
+      const results = new Array(freshGroups.length);
+      for (const batchResults of processedBatches) {
+        for (const result of batchResults) results[result.index] = result.candidates;
+      }
+
+      options.logger?.info(
+        `Cluster candidate search completed groups=${freshGroups.length} batches=${candidateBatches.length} singleQueries=${candidateQueryCache.size} durationMs=${Date.now() - candidateQueryStartedAt}`
+      );
+      return results;
     }
   );
 
