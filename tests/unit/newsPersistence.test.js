@@ -148,7 +148,7 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
 
   assert.equal(queries.length, 2);
   assert.ok(queries[1].$text);
-  const candidateTerms = queries[1].$text.$search.split(/\\s+/);
+  const candidateTerms = queries[1].$text.$search.split(/\s+/);
   assert.ok(candidateTerms.length <= 6);
   assert.ok(candidateTerms.includes('infrastructure'));
   assert.ok(candidateTerms.includes('parliamentary'));
