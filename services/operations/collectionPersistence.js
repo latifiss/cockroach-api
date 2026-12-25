@@ -34,9 +34,17 @@ async function persistCollectionRun(run) {
     })),
   });
 
+  const sourceIds = [...new Set(run.results.map((result) => String(result.sourceId)).filter(Boolean))];
+  const previousDocuments = sourceIds.length
+    ? await SourceHealth.find({ source_id: { $in: sourceIds } }).lean()
+    : [];
+  const previousBySourceId = new Map(
+    previousDocuments.map((document) => [String(document.source_id), document])
+  );
+
   const operations = [];
   for (const result of run.results) {
-    const previous = await SourceHealth.findOne({ source_id: result.sourceId }).lean();
+    const previous = previousBySourceId.get(String(result.sourceId));
     const sourceName = resolveSourceName(
       result.sourceId,
       result.sourceName,

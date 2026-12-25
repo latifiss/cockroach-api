@@ -3,15 +3,14 @@ const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 function compactValue(value) {
   if (value instanceof Error) return value.message;
   if (value && typeof value === 'object') return '[details hidden]';
-  return String(value ?? '').replace(/\s+/g, ' ').trim();
+  return String(value ?? '').replace(/\\s+/g, ' ').trim();
 }
 
 function cleanMessage(value) {
   return String(value ?? '')
-    .replace(/\s+/g, ' ')
-    .replace(/https?:\/\/\S+/g, 'website')
-    .replace(/\b(?:HTTP\s*)?\d{3}\b/g, 'request failed')
-    .replace(/\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/g, 'connection problem')
+    .replace(/\\s+/g, ' ')
+    .replace(/https?:[/][/]\S+/g, 'website')
+    .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
     .trim();
 }
 
@@ -22,8 +21,7 @@ function installCompactConsole() {
     const original = console[method].bind(console);
     console[method] = (...args) => {
       const message = args
-        .filter((value) => !(value instanceof Error))
-        .map(compactValue)
+        .map((value) => value instanceof Error ? `${value.name}: ${value.message}` : compactValue(value))
         .filter(Boolean)
         .map(cleanMessage)
         .join(' ')
@@ -40,7 +38,21 @@ function installCompactConsole() {
 
 function serializeError(error) {
   if (!(error instanceof Error)) return error;
-  return { name: error.name, message: error.message, code: error.code };
+  return { name: error.name, message: error.message, code: error.code, stack: error.stack };
+}
+
+function formatPrettyError(error) {
+  if (error instanceof Error) {
+    const code = error.code ? ` code=${error.code}` : '';
+    const stack = error.stack ? ` stack=${cleanMessage(error.stack)}` : '';
+    return ` error=${error.name}: ${cleanMessage(error.message)}${code}${stack}`;
+  }
+  if (error && typeof error === 'object') {
+    const message = error.message || error.errmsg;
+    const code = error.code ? ` code=${error.code}` : '';
+    return message ? ` error=${cleanMessage(message)}${code}` : '';
+  }
+  return error == null ? '' : ` error=${cleanMessage(error)}`;
 }
 
 function createLogger(options = {}) {
@@ -56,9 +68,10 @@ function createLogger(options = {}) {
     if (pretty) {
       const source = context.source || context.sourceName;
       const details = source ? ' · ' + cleanMessage(source) : '';
+      const errorDetails = level === 'error' ? formatPrettyError(context.error) : '';
       const prefix = { debug: '🔎', info: 'ℹ️', warn: '⚠️', error: '❌' }[level];
       const method = level === 'debug' ? 'log' : level;
-      (sink[method] || sink.log).call(sink, prefix + ' ' + plainMessage + details);
+      (sink[method] || sink.log).call(sink, prefix + ' ' + plainMessage + details + errorDetails);
       return;
     }
 

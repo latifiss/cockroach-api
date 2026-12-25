@@ -6,6 +6,7 @@ test('loads safe runtime defaults', () => {
   const config = loadRuntimeConfig({});
   assert.equal(config.port, 5000);
   assert.equal(config.collectionConcurrency, 8);
+  assert.equal(config.clusterCandidateConcurrency, 4);
   assert.equal(config.collectionRetryAttempts, 1);
   assert.equal(Object.isFrozen(config), true);
 });
@@ -13,6 +14,7 @@ test('loads safe runtime defaults', () => {
 test('rejects invalid numeric runtime configuration', () => {
   assert.throws(() => loadRuntimeConfig({ PORT: '0' }), /Invalid PORT/);
   assert.throws(() => loadRuntimeConfig({ COLLECTION_CONCURRENCY: 'many' }), /Invalid COLLECTION_CONCURRENCY/);
+  assert.throws(() => loadRuntimeConfig({ CLUSTER_CANDIDATE_CONCURRENCY: 'many' }), /Invalid CLUSTER_CANDIDATE_CONCURRENCY/);
 });
 
 test('accepts zero retries and zero retry delay', () => {

@@ -10,6 +10,7 @@ The application validates these environment variables at startup:
 | PORT | 5000 | HTTP server port |
 | MONGODB_URI | — | MongoDB connection URI |
 | COLLECTION_CONCURRENCY | 8 | Maximum concurrent publisher adapters |
+| CLUSTER_CANDIDATE_CONCURRENCY | 4 | Maximum concurrent MongoDB cluster candidate searches |
 | COLLECTION_TIMEOUT_MS | 20000 | Per-attempt publisher timeout |
 | COLLECTION_RETRY_ATTEMPTS | 1 | Retry count after a failed attempt |
 | COLLECTION_RETRY_DELAY_MS | 500 | Base retry delay |
