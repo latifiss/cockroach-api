@@ -9,7 +9,7 @@ function compactValue(value) {
 function cleanMessage(value) {
   return String(value ?? '')
     .replace(/\\s+/g, ' ')
-    .replace(/https?:[/][/]\\S+/g, 'website')
+    .replace(/https?:[/][/]\S+/g, 'website')
     .replace(/\\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\\b/g, 'connection problem')
     .trim();
 }
