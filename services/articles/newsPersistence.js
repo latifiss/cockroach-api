@@ -166,6 +166,14 @@ const TITLE_STOP_WORDS = new Set([
   'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would',
 ]);
 
+function readPositiveIntegerOption(value, fallback, name) {
+  const parsed = value === undefined || value === '' ? fallback : Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(\`Invalid \${name}: expected a positive integer\`);
+  }
+  return parsed;
+}
+
 function normalizedTitleTerms(title) {
   return [...new Set(String(title || '')
     .toLowerCase()
@@ -294,10 +302,16 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     async () => {
       const candidateQueryStartedAt = Date.now();
       const candidateLimit = options.candidateLimit ?? 40;
-      const candidateBatchSize = options.candidateBatchSize
-        ?? Number(process.env.CLUSTER_CANDIDATE_BATCH_SIZE || 10);
-      const candidatePoolLimit = options.candidatePoolLimit
-        ?? Number(process.env.CLUSTER_CANDIDATE_POOL_LIMIT || 1000);
+      const candidateBatchSize = readPositiveIntegerOption(
+        options.candidateBatchSize ?? process.env.CLUSTER_CANDIDATE_BATCH_SIZE,
+        10,
+        'CLUSTER_CANDIDATE_BATCH_SIZE'
+      );
+      const candidatePoolLimit = readPositiveIntegerOption(
+        options.candidatePoolLimit ?? process.env.CLUSTER_CANDIDATE_POOL_LIMIT,
+        1000,
+        'CLUSTER_CANDIDATE_POOL_LIMIT'
+      );
       const candidateQueryConcurrency = options.candidateQueryConcurrency ?? 4;
       const candidateBatches = [];
 
@@ -361,7 +375,11 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
         }
         if (searchable.length === 1) {
           const group = searchable[0];
-          return [{ index: group.index, candidates: await querySingleGroup(group.terms) }];
+          const candidates = await querySingleGroup(group.terms);
+          return batch.map(({ index }) => ({
+            index,
+            candidates: index === group.index ? candidates : [],
+          }));
         }
 
         const unionTerms = [...new Set(searchable.flatMap(({ terms }) => terms.split(/\\s+/)))];
@@ -442,9 +460,18 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
   );
 
   const candidatesById = new Map();
+  const candidateSourcesById = new Map();
   for (const candidates of candidateLists) {
     for (const candidate of candidates) {
-      if (candidate.cluster_id) candidatesById.set(String(candidate.cluster_id), candidate);
+      if (!candidate.cluster_id) continue;
+      const clusterId = String(candidate.cluster_id);
+      candidatesById.set(clusterId, candidate);
+      if (!candidateSourcesById.has(clusterId)) candidateSourcesById.set(clusterId, new Set());
+      const sources = candidateSourcesById.get(clusterId);
+      for (const source of [
+        ...(candidate.source_ids || []),
+        ...(candidate.articles || []).map((article) => article.source_id).filter(Boolean),
+      ]) sources.add(String(source));
     }
   }
 
@@ -488,10 +515,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     let bestClusterId = null;
     let bestScore = threshold;
     for (const candidate of candidateLists[groupIndex]) {
-      const candidateSources = new Set([
-        ...(candidate.source_ids || []),
-        ...(candidate.articles || []).map((article) => String(article.source_id || article.source_name || '')).filter(Boolean),
-      ]);
+      const candidateSources = candidateSourcesById.get(String(candidate.cluster_id)) || new Set();
       if (groupSources.some((source) => candidateSources.has(source))) continue;
       const anchorEmbedding = candidate.anchor_embedding || candidatesById.get(String(candidate.cluster_id))?.anchor_embedding;
       const score = cosineSimilarity(groupEmbeddings[groupIndex], anchorEmbedding);
@@ -503,13 +527,9 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
     if (bestClusterId) {
       if (!targets.has(bestClusterId)) targets.set(bestClusterId, []);
       targets.get(bestClusterId).push(...group.articles);
-      const selectedCandidate = candidatesById.get(String(bestClusterId));
-      if (selectedCandidate) {
-        selectedCandidate.source_ids = [...new Set([
-          ...(selectedCandidate.source_ids || []),
-          ...groupSources,
-        ])];
-      }
+      const selectedSources = candidateSourcesById.get(String(bestClusterId)) || new Set();
+      for (const source of groupSources) selectedSources.add(source);
+      candidateSourcesById.set(String(bestClusterId), selectedSources);
     } else {
       newGroups.set(stableClusterId(group.articles), {
         articles: group.articles,
