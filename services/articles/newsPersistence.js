@@ -357,7 +357,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       };
 
       const rankCandidatesForGroup = (groupTerms, candidates) => {
-        const terms = new Set(groupTerms.split(/\\s+/).filter(Boolean));
+        const terms = new Set(groupTerms.split(/\s+/).filter(Boolean));
         return candidates
           .map((candidate) => {
             const candidateTerms = new Set(normalizedTitleTerms(candidate.representative_title));
@@ -390,7 +390,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
           }));
         }
 
-        const unionTerms = [...new Set(searchable.flatMap(({ terms }) => terms.split(/\\s+/)))];
+        const unionTerms = [...new Set(searchable.flatMap(({ terms }) => terms.split(/\s+/)))];
         let query = News.find(
           { $text: { $search: unionTerms.join(' ') } },
           projection
