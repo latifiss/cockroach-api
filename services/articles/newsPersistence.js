@@ -299,6 +299,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
               score: { $meta: 'textScore' },
             }
           );
+          if (typeof query.sort === 'function') query = query.sort({ score: { $meta: 'textScore' } });
           return findLean(query, null, options.candidateLimit ?? 40);
           })().catch((error) => {
             candidateFailures.push({ terms, error: error.message || String(error) });

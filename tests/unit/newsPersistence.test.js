@@ -126,13 +126,16 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
   const incoming = article('incoming-article', 'Government officials announce unprecedented infrastructure investment following parliamentary negotiations today');
   const queries = [];
   const writes = [];
+  let sortSpec;
+  let limitValue;
   const model = {
     find(filter, projection) {
       queries.push(filter);
       const results = filter?.$text ? [] : [];
       return {
-        sort() { return this; },
-        limit() { return this; },
+        sort(spec) { sortSpec = spec; return this; },
+        limit(value) { limitValue = value; return this; },
+        maxTimeMS() { return this; },
         lean: async () => results,
       };
     },
@@ -152,6 +155,8 @@ test('limits matching reads to text-indexed candidates instead of scanning all c
   assert.ok(candidateTerms.length <= 6);
   assert.ok(candidateTerms.includes('infrastructure'));
   assert.ok(candidateTerms.includes('parliamentary'));
+  assert.deepEqual(sortSpec, { score: { $meta: 'textScore' } });
+  assert.equal(limitValue, 40);
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].updateOne.update.$setOnInsert.anchor_embedding, [1, 0, 0]);
   assert.equal(result.inserted, 1);
@@ -188,6 +193,7 @@ test('coalesces identical candidate searches within one persistence batch', asyn
 
 test('fails candidate persistence safely and reports candidate-query failures', async () => {
   const logs = [];
+  let writes = 0;
   const logger = {
     info(message) { logs.push(message); },
     error(message) { logs.push(message); },
@@ -202,6 +208,7 @@ test('fails candidate persistence safely and reports candidate-query failures', 
       return { lean: async () => [] };
     },
     async bulkWrite() {
+      writes += 1;
       throw new Error('Candidate failures must stop persistence before writes');
     },
   };
@@ -214,6 +221,42 @@ test('fails candidate persistence safely and reports candidate-query failures', 
     (error) => error.code === 'NEWS_CLUSTER_CANDIDATE_QUERY_FAILED'
   );
   assert.ok(logs.some((line) => /Cluster candidate query failed/.test(line)));
+  assert.equal(writes, 0);
+});
+
+test('concurrent candidate searches respect configured concurrency', async () => {
+  let active = 0;
+  let peakActive = 0;
+  const model = {
+    find(filter) {
+      if (filter?.$text) {
+        return {
+          sort() { return this; },
+          limit() { return this; },
+          maxTimeMS() { return this; },
+          lean: async () => {
+            active += 1;
+            peakActive = Math.max(peakActive, active);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active -= 1;
+            return [];
+          },
+        };
+      }
+      return { lean: async () => [] };
+    },
+    async bulkWrite(operations) {
+      return { upsertedCount: operations.length, modifiedCount: 0, matchedCount: 0 };
+    },
+  };
+
+  await persistNewsClusters(model, [
+    [article('article-1', 'Infrastructure parliamentary investment')],
+    [article('article-2', 'Meteorological atmospheric pressure')],
+    [article('article-3', 'Technological semiconductor manufacturing')],
+  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2 });
+
+  assert.equal(peakActive, 2);
 });
 
 test('creates a new cluster for articles with no existing cluster to match', async () => {

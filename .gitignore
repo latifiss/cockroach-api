@@ -78,6 +78,8 @@ public
 storybook-static
 
 # temporary files
+cluster-before.json
+cluster-membership-before.json
 tmp/
 temp/
 
