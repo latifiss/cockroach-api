@@ -362,7 +362,7 @@ test('concurrent candidate searches respect configured concurrency', async () =>
     [article('article-1', 'Infrastructure parliamentary investment')],
     [article('article-2', 'Meteorological atmospheric pressure')],
     [article('article-3', 'Technological semiconductor manufacturing')],
-  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2 });
+  ], { embeddingExtractor: embeddingExtractor(), candidateQueryConcurrency: 2, candidateBatchSize: 1 });
 
   assert.equal(peakActive, 2);
 });

@@ -405,7 +405,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
         }
 
         const rankedCache = new Map();
-        return Promise.all(batch.map(async (group) => {
+        return mapWithConcurrency(batch, 1, async (group) => {
           if (!group.terms) return { index: group.index, candidates: [] };
           if (!rankedCache.has(group.terms)) {
             rankedCache.set(group.terms, rankCandidatesForGroup(group.terms, candidates));
@@ -416,7 +416,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
             rankedCache.set(group.terms, groupCandidates);
           }
           return { index: group.index, candidates: groupCandidates };
-        }));
+        });
       };
 
       const processedBatches = await mapWithConcurrency(
@@ -432,7 +432,7 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
               error: error.message || String(error),
             });
             options.logger?.error(
-              `Cluster candidate batch failed batch=${batchIndex + 1} groups=${batch.length} error=${error.message || error}`
+              `Cluster candidate query failed batch=${batchIndex + 1} groups=${batch.length} error=${error.message || error}`
             );
             return batch.map(({ index }) => ({ index, candidates: [] }));
           }
