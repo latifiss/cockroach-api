@@ -160,13 +160,17 @@ async function ensureClusterSearchIndex(News) {
 }
 
 function searchTerms(article) {
-  return [...new Set(String(article.title || '')
+  const terms = [...new Set(String(article.title || '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
-    .filter((term) => term.length > 2 && !new Set(['about', 'after', 'also', 'been', 'before', 'being', 'between', 'could', 'from', 'have', 'into', 'more', 'other', 'over', 'same', 'said', 'says', 'that', 'their', 'there', 'these', 'they', 'this', 'through', 'under', 'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would']).has(term)))]
-    .slice(0, 12)
-    .join(' ');
+    .filter((term) => term.length > 2 && !new Set(['about', 'after', 'also', 'been', 'before', 'being', 'between', 'could', 'from', 'have', 'into', 'more', 'other', 'over', 'same', 'said', 'says', 'that', 'their', 'there', 'these', 'they', 'this', 'through', 'under', 'were', 'what', 'when', 'where', 'which', 'while', 'with', 'would']).has(term)))];
+  const distinctiveTerms = new Set(
+    [...terms]
+      .sort((left, right) => right.length - left.length)
+      .slice(0, 6)
+  );
+  return terms.filter((term) => distinctiveTerms.has(term)).join(' ');
 }
 
 async function mapWithConcurrency(items, concurrency, mapper, onProgress) {
