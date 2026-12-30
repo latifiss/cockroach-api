@@ -49,7 +49,7 @@ function getRetryDelay(error, attempt, baseDelayMs) {
 
 function sanitizeErrorMessage(value) {
   return String(value)
-    .replace(/https?:\\/\\/[^\\s'\"<>]+/gi, (candidate) => {
+    .replace(/https?:\/\/[^\s'"<>]+/gi, (candidate) => {
       try {
         const url = new URL(candidate);
         url.username = '';
@@ -61,8 +61,8 @@ function sanitizeErrorMessage(value) {
         return '[redacted URL]';
       }
     })
-    .replace(/(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+/gi, '$1[redacted]')
-    .replace(/((?:api[_-]?key|access[_-]?token|password|secret)\\s*[=:]\\s*)[^\\s&;,]+/gi, '$1[redacted]');
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/((?:api[_-]?key|access[_-]?token|password|secret)\s*[=:]\s*)[^\s&;,]+/gi, '$1[redacted]');
 }
 
 function normalizeSourceError(error) {
