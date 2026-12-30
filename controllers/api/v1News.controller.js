@@ -115,6 +115,8 @@ async function getArticle(req, res) {
 async function getRelatedArticles(req, res) {
   const articleId = String(req.params.articleId || '').trim();
   const requestId = createRequestId(req);
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, requestId);
   if (!articleId || articleId.length > 200) {
     return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', requestId);
   }
@@ -122,6 +124,7 @@ async function getRelatedArticles(req, res) {
     const articleExists = await Latest.exists({ article_id: articleId }).maxTimeMS(10000);
     if (!articleExists) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', requestId);
     const story = await News.findOne({ 'articles.article_id': articleId }, {
+      cluster_id: 1,
       'articles.article_id': 1,
       'articles.title': 1,
       'articles.description': 1,
@@ -134,9 +137,18 @@ async function getRelatedArticles(req, res) {
       'articles.image_url': 1,
     }).maxTimeMS(10000).lean();
     const related = (story?.articles || []).filter((article) => article.article_id !== articleId);
+    const data = related.slice(pagination.skip, pagination.skip + pagination.limit);
     return res.json({
-      data: related,
-      meta: { requestId, generatedAt: new Date().toISOString(), total: related.length, storyId: story?.cluster_id || null },
+      data,
+      meta: {
+        requestId,
+        generatedAt: new Date().toISOString(),
+        page: pagination.page,
+        limit: pagination.limit,
+        total: related.length,
+        hasMore: pagination.skip + data.length < related.length,
+        storyId: story?.cluster_id || null,
+      },
     });
   } catch {
     return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve related reporting at this time.', requestId);
