@@ -26,7 +26,7 @@ List endpoints accept `page` (default 1), `limit` (default 20, maximum 100), `fr
 | GET | `/stories/:storyId/timeline` | Chronological article publication timeline |
 | GET | `/stories/:storyId/sources` | Distinct publishers represented in the story |
 
-Story lists accept `page`, `limit`, `q`, `category` and `source`. Story reads expose existing persisted cluster membership; the API does not recalculate or mutate it.
+Story lists accept `page`, `limit`, `q`, `category` and `source`. The story articles, timeline and sources subresources also accept `page` and `limit` (default 20, maximum 100). Story reads expose existing persisted cluster membership; the API does not recalculate or mutate it.
 
 ## Sources and version
 
