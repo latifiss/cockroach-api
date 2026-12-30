@@ -487,6 +487,10 @@ async function requestSourceCheck(req, res) {
   const source = sourceRegistry.find((item) => item.id === req.params.sourceId);
   if (!source) return res.status(404).json({ error: 'Configured source not found' });
   try {
+    const policy = await SourcePolicy.findOne({ source_id: source.id }).select('permission_status').lean();
+    if (policy?.permission_status === 'blocked') {
+      return res.status(409).json({ error: 'Source collection is blocked by its publisher permission policy' });
+    }
     const existing = await SourceCheckRequest.findOne({
       source_id: source.id,
       status: { $in: ['pending', 'running'] },
