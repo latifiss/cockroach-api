@@ -47,6 +47,9 @@ function decryptSecret(subscription) {
 
 function validateWebhookUrl(value) {
   const url = validatePublisherUrl(value);
+  if (url.search || url.hash) {
+    throw Object.assign(new Error('Webhook destination URLs must not contain query strings or fragments'), { code: 'INVALID_WEBHOOK_URL' });
+  }
   if (url.protocol !== 'https:') {
     throw Object.assign(new Error('Webhook destinations must use HTTPS'), { code: 'INVALID_WEBHOOK_URL' });
   }
@@ -55,7 +58,7 @@ function validateWebhookUrl(value) {
 
 async function createSubscription(clientId, input) {
   const url = validateWebhookUrl(input.url);
-  const resolved = await resolvePublicHost(url.hostname);
+  const resolved = await (options.resolveHost || resolvePublicHost)(url.hostname);
   if (isBlockedAddress(resolved.address)) {
     throw Object.assign(new Error('Webhook destination resolves to a restricted network address'), { code: 'SSRF_BLOCKED' });
   }
@@ -192,7 +195,7 @@ async function deliverOneWebhook(options = {}) {
     }
 
     const url = validateWebhookUrl(subscription.url);
-    const resolved = await resolvePublicHost(url.hostname);
+    const resolved = await (options.resolveHost || resolvePublicHost)(url.hostname);
     if (isBlockedAddress(resolved.address)) throw Object.assign(new Error('Restricted destination'), { code: 'SSRF_BLOCKED' });
     const body = JSON.stringify(delivery.payload);
     const timestamp = String(Math.floor(Date.now() / 1000));
@@ -224,7 +227,8 @@ async function deliverOneWebhook(options = {}) {
     return { processed: true, status: 'delivered' };
   } catch (error) {
     const status = Number(error?.response?.status) || null;
-    const retryable = !status || status === 408 || status === 425 || status === 429 || status >= 500;
+    const retryable = !['SSRF_BLOCKED', 'INVALID_WEBHOOK_URL', 'WEBHOOK_ENCRYPTION_NOT_CONFIGURED'].includes(error.code)
+      && (!status || status === 408 || status === 425 || status === 429 || status >= 500);
     const exhausted = delivery.attempt_count >= MAX_ATTEMPTS || !retryable;
     const retryAt = new Date(Date.now() + getRetryDelay(delivery.attempt_count, error?.response?.headers || {}));
     await deliveryModel.updateOne(
