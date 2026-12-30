@@ -3,6 +3,7 @@ const news = require('../controllers/api/v1News.controller');
 const stories = require('../controllers/api/v1Stories.controller');
 const sources = require('../controllers/api/v1Sources.controller');
 const health = require('../controllers/api/v1Health.controller');
+const webhooks = require('../controllers/api/v1Webhooks.controller');
 const { createApiAccessMiddleware } = require('../middleware/apiAccess');
 
 router.use(createApiAccessMiddleware());
@@ -28,6 +29,11 @@ router.get('/stories/:storyId/sources', stories.getStorySources);
 router.get('/stories/:storyId', stories.getStory);
 
 router.get('/sources', sources.listSources);
+router.get('/webhooks', webhooks.listWebhooks);
+router.post('/webhooks', webhooks.createWebhook);
+router.delete('/webhooks/:subscriptionId', webhooks.deleteWebhook);
+router.post('/webhooks/:subscriptionId/rotate-secret', webhooks.rotateWebhookSecret);
+router.get('/webhooks/:subscriptionId/deliveries', webhooks.getWebhookDeliveries);
 router.get('/health', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   return health.getHealth(req, res, next);
