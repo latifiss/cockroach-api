@@ -176,3 +176,8 @@ test('bounds concurrent article persistence without serializing all writes', asy
     Latest.bulkWrite = originalBulkWrite;
   }
 });
+
+test('keeps publication time unknown when a new publisher record has no valid date', () => {
+  const normalized = toLatestDocument(article('unknown-publication-date', { published_at: null }));
+  assert.equal(normalized.published_at, null);
+});
