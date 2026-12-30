@@ -47,8 +47,27 @@ function getRetryDelay(error, attempt, baseDelayMs) {
   return Math.round(exponentialDelay * (0.5 + Math.random() * 0.5));
 }
 
+function sanitizeErrorMessage(value) {
+  return String(value)
+    .replace(/https?:\\/\\/[^\\s'\"<>]+/gi, (candidate) => {
+      try {
+        const url = new URL(candidate);
+        url.username = '';
+        url.password = '';
+        url.search = '';
+        url.hash = '';
+        return url.toString();
+      } catch {
+        return '[redacted URL]';
+      }
+    })
+    .replace(/(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+/gi, '$1[redacted]')
+    .replace(/((?:api[_-]?key|access[_-]?token|password|secret)\\s*[=:]\\s*)[^\\s&;,]+/gi, '$1[redacted]');
+}
+
 function normalizeSourceError(error) {
-  const message = typeof error === 'string' ? error : error?.message || 'Source collection failed';
+  const rawMessage = typeof error === 'string' ? error : error?.message || 'Source collection failed';
+  const message = sanitizeErrorMessage(rawMessage);
   const status = getHttpStatus(error);
   return { name: error?.name || 'Error', code: error?.code || (status ? 'HTTP_' + status : 'SOURCE_FETCH_FAILED'), message };
 }
@@ -176,4 +195,4 @@ async function runCollection(registry, options = {}) {
   };
 }
 
-module.exports = { runCollection, executeSource, normalizeSourceError, isRetryableSourceError, getHttpStatus };
+module.exports = { runCollection, executeSource, normalizeSourceError, isRetryableSourceError, getHttpStatus, sanitizeErrorMessage };
