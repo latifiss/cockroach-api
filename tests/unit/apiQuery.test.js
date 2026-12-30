@@ -1,10 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  parsePagination,
-  parseDateRange,
-  escapeRegex,
-} = require('../../services/api/query');
+const { parsePagination, parseDateRange, escapeRegex } = require('../../services/api/query');
 const { buildArticleFilter } = require('../../controllers/api/v1News.controller');
 const { buildStoryFilter } = require('../../controllers/api/v1Stories.controller');
 
@@ -31,7 +27,22 @@ test('search terms are escaped before regular expression use', () => {
   assert.equal(result.filter.$and[0].$or[0].title.source, 'oil\\.\\*');
 });
 
+test('article filters preserve category, source and search constraints together', () => {
+  const result = buildArticleFilter({ q: 'oil', category: 'business', source: 'publisher-1' });
+  assert.equal(result.filter.$and.length, 3);
+  assert.equal(result.filter.$and[0].$or[0].source_id, 'publisher-1');
+  assert.equal(result.filter.$and[1].$or[0].categories, 'business');
+  assert.equal(result.filter.$and[2].$or[0].title.source, 'oil');
+});
+
 test('story search validates query length and escapes user input', () => {
   assert.equal(buildStoryFilter({ q: 'x' }).error.code, 'INVALID_QUERY');
-  assert.equal(buildStoryFilter({ q: 'oil.*' }).filter.representative_title.source, 'oil\\.\\*');
+  assert.equal(buildStoryFilter({ q: 'oil.*' }).filter.$and[0].$or[0].representative_title.source, 'oil\\.\\*');
+});
+
+test('story filters support source, category and literal title search together', () => {
+  const result = buildStoryFilter({ q: 'oil', category: 'business', source: 'publisher-1' });
+  assert.equal(result.filter.$and.length, 3);
+  assert.equal(result.filter.$and[0].$or[0].source_ids, 'publisher-1');
+  assert.equal(result.filter.$and[1]['articles.source_tags'], 'business');
 });
