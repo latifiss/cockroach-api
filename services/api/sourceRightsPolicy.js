@@ -40,9 +40,8 @@ function isPermissionApproved(rights) {
   return ['licensed', 'permitted'].includes(rights.permission_status) && rights.redistribution_allowed === true;
 }
 
-function applySourceRights(article) {
+function sanitizeArticleWithRights(article, rights) {
   if (!article || typeof article !== 'object') return article;
-  const rights = getArticleRights(article);
   const safe = { ...article };
   if (!isPermissionApproved(rights) || (!rights.excerpt_allowed && !rights.full_text_allowed)) {
     delete safe.description;
@@ -56,8 +55,12 @@ function applySourceRights(article) {
   return safe;
 }
 
+function applySourceRights(article) {
+  return sanitizeArticleWithRights(article, getArticleRights(article));
+}
+
 function applySourceRightsToList(articles) {
   return Array.isArray(articles) ? articles.map(applySourceRights) : [];
 }
 
-module.exports = { getArticleRights, getRightsCoverage, isPermissionApproved, applySourceRights, applySourceRightsToList };
+module.exports = { getArticleRights, getRightsCoverage, isPermissionApproved, sanitizeArticleWithRights, applySourceRights, applySourceRightsToList };
