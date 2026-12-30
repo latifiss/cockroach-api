@@ -1,4 +1,5 @@
 const { sourceRegistry } = require('../../services/collection');
+const { getRightsCoverage } = require('../../services/api/sourceRightsPolicy');
 
 function listSources(req, res) {
   const sources = sourceRegistry.map((source) => ({
@@ -13,7 +14,7 @@ function listSources(req, res) {
   }));
   return res.json({
     data: sources,
-    meta: { generatedAt: new Date().toISOString(), total: sources.length },
+    meta: { generatedAt: new Date().toISOString(), total: sources.length, rightsCoverage: getRightsCoverage() },
   });
 }
 
