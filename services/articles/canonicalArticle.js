@@ -6,7 +6,7 @@ const TRACKING_PARAMETERS = new Set([
 ]);
 
 function normalizeText(value) {
-  return typeof value === 'string' ? value.replace(/\\s+/g, ' ').trim() : '';
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
 
 function canonicalizeUrl(value) {
@@ -15,15 +15,15 @@ function canonicalizeUrl(value) {
     const url = new URL(value.trim());
     if (!['http:', 'https:'].includes(url.protocol)) return '';
     url.hash = '';
-    url.hostname = url.hostname.toLowerCase().replace(/^www\\./, '');
-    url.pathname = url.pathname.replace(/\\/{2,}/g, '/').replace(/\\/$/, '') || '/';
+    url.hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+    url.pathname = url.pathname.replace(/\/{2,}/g, '/').replace(/\/$/, '') || '/';
     for (const key of [...url.searchParams.keys()]) {
       if (key.toLowerCase().startsWith('utm_') || TRACKING_PARAMETERS.has(key.toLowerCase())) {
         url.searchParams.delete(key);
       }
     }
     url.searchParams.sort();
-    return url.toString().replace(/\\/$/, '');
+    return url.toString().replace(/\/$/, '');
   } catch {
     return '';
   }
@@ -36,9 +36,9 @@ function hash(value) {
 function createCanonicalArticleSlug(article) {
   const title = generateSlug(article.title).slice(0, 100) || 'article';
   const source = generateSlug(article.source_name || article.source_id || 'unknown-source').slice(0, 40) || 'unknown-source';
-  const identity = String(article.article_id || hash(`${article.source_id || 'unknown'}:${article.title || ''}`));
+  const identity = String(article.article_id || hash(\`\${article.source_id || 'unknown'}:\${article.title || ''}\`));
   const suffix = /^[a-f0-9]{64}$/i.test(identity) ? identity.slice(0, 16).toLowerCase() : hash(identity).slice(0, 16);
-  return `${title}-${source}-${suffix}`;
+  return \`\${title}-\${source}-\${suffix}\`;
 }
 
 function normalizeArticle(article, source = {}) {
@@ -51,13 +51,13 @@ function normalizeArticle(article, source = {}) {
   const collectorId = normalizeText(source.collector_id || source.collectorId);
   const sourceName = normalizeText(source.source_name || source.sourceName || article.source_name);
   const url = canonicalizeUrl(article.link || article.url || article.source_link);
-  const urlIdentity = url ? url.replace(/^https?:\\/\\//i, '//') : '';
-  const titleFingerprint = hash(title.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim());
+  const urlIdentity = url ? url.replace(/^https?:\/\//i, '//') : '';
+  const titleFingerprint = hash(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
   const identity = url
-    ? `url:${urlIdentity}`
+    ? \`url:\${urlIdentity}\`
     : article.article_id
-      ? `external:${sourceId || 'unknown'}:${normalizeText(String(article.article_id))}`
-      : `source-title:${sourceId || 'unknown'}:${titleFingerprint}`;
+      ? \`external:\${sourceId || 'unknown'}:\${normalizeText(String(article.article_id))}\`
+      : \`source-title:\${sourceId || 'unknown'}:\${titleFingerprint}\`;
 
   const publishedAt = article.published_at || article.pubDate || article.publishedAt || null;
   const parsedDate = publishedAt ? new Date(publishedAt) : null;
