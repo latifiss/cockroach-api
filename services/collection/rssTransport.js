@@ -236,8 +236,10 @@ function installSafeAxiosTransport() {
     config.headers['User-Agent'] ||= USER_AGENT;
     config.headers['Accept-Encoding'] ||= 'gzip, deflate, br';
     config.timeout = Math.min(Number(config.timeout) || REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS);
-    config.maxContentLength = Math.min(Number(config.maxContentLength) || MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES);
-    config.maxBodyLength = Math.min(Number(config.maxBodyLength) || MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES);
+    const configuredContentLimit = Number(config.maxContentLength);
+    const configuredBodyLimit = Number(config.maxBodyLength);
+    config.maxContentLength = configuredContentLimit > 0 ? Math.min(configuredContentLimit, MAX_RESPONSE_BYTES) : MAX_RESPONSE_BYTES;
+    config.maxBodyLength = configuredBodyLimit > 0 ? Math.min(configuredBodyLimit, MAX_RESPONSE_BYTES) : MAX_RESPONSE_BYTES;
     config.maxRedirects = 0;
     config.proxy = false;
     config.responseType = 'arraybuffer';
@@ -269,7 +271,12 @@ function installSafeAxiosTransport() {
         ...response.config,
         url: nextUrl.toString(),
         __publisherRedirectCount: state.redirectCount + 1,
+        headers: { ...response.config.headers },
       };
+      delete nextConfig.headers['If-None-Match'];
+      delete nextConfig.headers['If-Modified-Since'];
+      delete nextConfig.headers['if-none-match'];
+      delete nextConfig.headers['if-modified-since'];
       delete nextConfig.__publisherTransport;
       return axios.request(nextConfig);
     }
