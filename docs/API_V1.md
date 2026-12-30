@@ -31,7 +31,7 @@ Story lists accept `page`, `limit`, `q`, `category` and `source`. The story arti
 
 ## Sources and version
 
-- `GET /sources` — configured source metadata and explicit rights/permission status, without private feed credentials. Unreviewed source rights are reported as `unverified`.
+- `GET /sources` — configured source metadata and persisted rights/permission status, without private feed credentials. Unreviewed source rights are reported as `unverified`.
 - `GET /version` — API/service version.
 
 ## Response and errors
