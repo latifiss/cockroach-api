@@ -17,6 +17,8 @@ test('pagination rejects invalid and unsafe values', () => {
 
 test('date range validates ISO dates and ordering', () => {
   assert.equal(parseDateRange({ from: 'not-a-date' }).error.code, 'INVALID_DATE');
+  assert.equal(parseDateRange({ from: '2026-02-31' }).error.code, 'INVALID_DATE');
+  assert.equal(parseDateRange({ from: '2026-02-01T10:00:00' }).error.code, 'INVALID_DATE');
   assert.equal(parseDateRange({ from: '2026-02-02', to: '2026-02-01' }).error.code, 'INVALID_DATE_RANGE');
   assert.equal(parseDateRange({ from: '2026-02-01T00:00:00Z' }).from.toISOString(), '2026-02-01T00:00:00.000Z');
 });
