@@ -476,11 +476,6 @@ async function processManualSourceChecks() {
     const pending = await SourceCheckRequest.findOne({ status: 'pending' })
       .sort({ requested_at: 1 }).lean();
     if (!pending) return;
-    if (activePolls >= SOURCE_POLL_CONCURRENCY
-      || (activeDomains.get(getSourceDomain(sourceRegistry.find((item) => item.id === pending.source_id) || {})) || 0) >= SOURCE_DOMAIN_CONCURRENCY
-      || inFlightSources.has(pending.source_id)
-      || queuedSources.has(pending.source_id)) return;
-
     const source = sourceRegistry.find((item) => item.id === pending.source_id);
     if (!source) {
       await SourceCheckRequest.updateOne(
@@ -490,13 +485,19 @@ async function processManualSourceChecks() {
       return;
     }
 
+    const domain = getSourceDomain(source);
+    if (activePolls >= SOURCE_POLL_CONCURRENCY
+      || (activeDomains.get(domain) || 0) >= SOURCE_DOMAIN_CONCURRENCY
+      || inFlightSources.has(source.id)
+      || queuedSources.has(source.id)) return;
+
     const claimed = await SourceCheckRequest.findOneAndUpdate(
       { _id: pending._id, status: 'pending' },
       { $set: { status: 'running', started_at: new Date() } },
       { new: true }
     ).lean();
     if (!claimed) return;
-    if (activePolls >= SOURCE_POLL_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
+    if (activePolls >= SOURCE_POLL_CONCURRENCY || (activeDomains.get(domain) || 0) >= SOURCE_DOMAIN_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
       await SourceCheckRequest.updateOne(
         { _id: claimed._id, status: 'running' },
         { $set: { status: 'pending', started_at: null } }
