@@ -1,6 +1,6 @@
 const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
-const { applySourceRights, applySourceRightsToList } = require('../../services/api/sourceRightsPolicy');
+const { loadSourceRights, getRedistributableSourceIds, sanitizeArticleForRedistribution } = require('../../services/api/sourceRights');
 const {
   parsePagination,
   parseDateRange,
@@ -60,12 +60,16 @@ async function listArticles(req, res, extra = {}) {
   const built = buildArticleFilter(req.query, extra);
   if (built.error) return sendError(res, 400, built.error.code, built.error.message, requestId);
   try {
+    const rights = await loadSourceRights();
+    const allowedSourceIds = getRedistributableSourceIds(rights);
+    if (!allowedSourceIds.length) return sendPage(res, req, [], pagination, 0);
+    built.filter.$and = [...(built.filter.$and || []), { collector_id: { $in: allowedSourceIds } }];
     const [articles, total] = await Promise.all([
       Latest.find(built.filter).select('-content').sort({ published_at: -1, first_seen_at: -1, _id: -1 })
         .skip(pagination.skip).limit(pagination.limit).maxTimeMS(10000).lean(),
       Latest.countDocuments(built.filter).maxTimeMS(10000),
     ]);
-    return sendPage(res, req, applySourceRightsToList(articles), pagination, total);
+    return sendPage(res, req, articles.map((article) => sanitizeArticleForRedistribution(article, rights)), pagination, total);
   } catch {
     return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve news at this time.', requestId);
   }
@@ -104,9 +108,12 @@ async function getArticle(req, res) {
     return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', createRequestId(req));
   }
   try {
-    const article = await Latest.findOne({ article_id: articleId }).select('-content').maxTimeMS(10000).lean();
+    const rights = await loadSourceRights();
+    const allowedSourceIds = getRedistributableSourceIds(rights);
+    if (!allowedSourceIds.length) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', createRequestId(req));
+    const article = await Latest.findOne({ article_id: articleId, collector_id: { $in: allowedSourceIds } }).select('-content').maxTimeMS(10000).lean();
     if (!article) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', createRequestId(req));
-    return res.json({ data: applySourceRights(article), meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
+    return res.json({ data: sanitizeArticleForRedistribution(article, rights), meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
   } catch {
     return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve the article at this time.', createRequestId(req));
   }
@@ -122,7 +129,10 @@ async function getRelatedArticles(req, res) {
     return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', requestId);
   }
   try {
-    const articleExists = await Latest.exists({ article_id: articleId }).maxTimeMS(10000);
+    const rights = await loadSourceRights();
+    const allowedSourceIds = getRedistributableSourceIds(rights);
+    if (!allowedSourceIds.length) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', requestId);
+    const articleExists = await Latest.exists({ article_id: articleId, collector_id: { $in: allowedSourceIds } }).maxTimeMS(10000);
     if (!articleExists) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', requestId);
     const story = await News.findOne({ 'articles.article_id': articleId }, {
       cluster_id: 1,
@@ -131,14 +141,17 @@ async function getRelatedArticles(req, res) {
       'articles.description': 1,
       'articles.published_at': 1,
       'articles.source_id': 1,
+      'articles.collector_id': 1,
       'articles.source_name': 1,
       'articles.domain_url': 1,
       'articles.canonical_url': 1,
       'articles.link': 1,
       'articles.image_url': 1,
     }).maxTimeMS(10000).lean();
-    const related = (story?.articles || []).filter((article) => article.article_id !== articleId);
-    const data = applySourceRightsToList(related.slice(pagination.skip, pagination.skip + pagination.limit));
+    const related = (story?.articles || [])
+      .filter((article) => article.article_id !== articleId && allowedSourceIds.includes(String(article.collector_id || '')))
+      .map((article) => sanitizeArticleForRedistribution(article, rights));
+    const data = related.slice(pagination.skip, pagination.skip + pagination.limit);
     return res.json({
       data,
       meta: {
