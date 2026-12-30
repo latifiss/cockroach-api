@@ -31,7 +31,7 @@ Story lists accept `page`, `limit`, `q`, `category` and `source`. The story arti
 
 ## Sources and version
 
-- `GET /sources` — configured source metadata and explicit rights/permission status, without private feed credentials. Unreviewed source rights are reported as `unverified`.
+- `GET /sources` — configured source metadata and persisted rights/permission status, without private feed credentials. Unreviewed source rights are reported as `unverified`.
 - `GET /version` — API/service version.
 
 ## Response and errors
@@ -43,6 +43,10 @@ Errors use `error.code`, `error.message` and `error.requestId`. Invalid paginati
 ## Webhooks
 
 Clients with the `webhooks:manage` scope can create, list, disable and rotate webhook subscriptions, and inspect delivery history. The currently supported event is `story.updated`. Destinations must be HTTPS and are validated against private-network SSRF. A signing secret is returned once at creation/rotation and must be stored securely by the client. Each request includes `X-TheNewsAPI-Event`, `X-TheNewsAPI-Event-Id`, `X-TheNewsAPI-Timestamp` and `X-TheNewsAPI-Signature`. The signature is `sha256=` followed by the hexadecimal HMAC-SHA256 of `timestamp + "." + raw JSON body`. Receivers should verify the signature, enforce a timestamp tolerance and deduplicate by event ID.
+
+## Publisher rights enforcement
+
+Public article and story delivery includes only sources whose persisted policy is `permitted` or `licensed`, with both `redistribution_allowed` and `headline_allowed` explicitly enabled. Descriptions are omitted unless `excerpt_allowed` is enabled; images are omitted unless `image_reuse_allowed` is enabled. A story is withheld if any included publisher lacks headline redistribution permission. New sources default to `unverified`, so the public API will not redistribute their headlines until an authorized operations reviewer records the applicable permission. This is a deliberate fail-closed behavior, not a statement that a publisher has granted a license.
 
 ## Authentication and quotas
 

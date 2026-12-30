@@ -6,6 +6,7 @@ const { persistLatestArticles } = require('../articles/latestPersistence');
 const { transitionSourceHealth } = require('../operations/sourceHealth');
 const { persistSourceRunLog } = require('../operations/sourceRunLogs');
 const SourceCheckRequest = require('../../models/sourceCheckRequest.model');
+const SourcePolicy = require('../../models/sourcePolicy.model');
 const SourceHealth = require('../../models/sourceHealth.model');
 const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
@@ -348,6 +349,11 @@ async function collectOneSource(source) {
   scheduleMetricsPublish();
 
   try {
+    const policy = await SourcePolicy.findOne({ source_id: source.id }).select('permission_status').lean();
+    if (policy?.permission_status === 'blocked') {
+      logger.warn('Publisher collection skipped because its acquisition policy is blocked', { source: source.name });
+      return;
+    }
     const runStartedAt = new Date();
     const runStarted = Date.now();
     const metrics = {
