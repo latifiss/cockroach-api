@@ -91,7 +91,7 @@ test('API key access rejects insufficient endpoint scopes', async () => {
     authRequired: true,
   });
   const res = createResponse();
-  await middleware(createRequest('/stories'), res, () => {});
+  await middleware(createRequest('/stories', 'tn_live_' + 'd'.repeat(43)), res, () => {});
   assert.equal(res.statusCode, 403);
   assert.equal(res.body.error.code, 'INSUFFICIENT_SCOPE');
 });
