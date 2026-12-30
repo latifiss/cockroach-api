@@ -176,3 +176,16 @@ test('bounds concurrent article persistence without serializing all writes', asy
     Latest.bulkWrite = originalBulkWrite;
   }
 });
+
+test('keeps publication time unknown when a new publisher record has no valid date', () => {
+  const normalized = toLatestDocument(article('unknown-publication-date', { published_at: null }));
+  assert.equal(normalized.published_at, null);
+});
+
+test('latest article storage keeps publication date optional and indexes delivery filters', () => {
+  assert.notEqual(Latest.schema.path('published_at').isRequired, true);
+  const indexNames = Latest.schema.indexes().map(([, options]) => options.name).filter(Boolean);
+  assert.ok(indexNames.includes('latest_source_published_idx'));
+  assert.ok(indexNames.includes('latest_category_published_idx'));
+  assert.ok(indexNames.includes('latest_source_tag_published_idx'));
+});

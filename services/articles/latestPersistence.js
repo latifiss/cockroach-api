@@ -26,7 +26,7 @@ function toLatestDocument(article, existingArticle = null) {
   const incomingPublishedAt = article.published_at ? new Date(article.published_at) : null;
   const publishedAt = incomingPublishedAt && !Number.isNaN(incomingPublishedAt.getTime())
     ? incomingPublishedAt
-    : existingArticle?.published_at || new Date();
+    : existingArticle?.published_at || null;
   return {
     article_id: article.article_id,
     title,

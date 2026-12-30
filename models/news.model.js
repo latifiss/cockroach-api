@@ -22,7 +22,7 @@ const articleSchema = new Schema(
     slug: { type: String, required: true, trim: true, unique: true },
     image_url: { type: String, required: false },
     link: { type: String, default: '' },
-    published_at: { type: Date, required: true },
+    published_at: { type: Date, default: null },
     source_origin: { type: String, default: 'Ghana' },
     source_id: { type: String, required: true, default: 'Ghweb1234567899' },
     publisher_id: { type: String, default: '' },
@@ -50,6 +50,7 @@ const NewsSchema = new mongoose.Schema(
 );
 
 NewsSchema.index({ average_relevance: -1, updatedAt: -1 });
+NewsSchema.index({ source_ids: 1, updatedAt: -1 }, { name: 'news_source_updated_idx' });
 NewsSchema.index({ representative_title: 'text' }, { name: 'news_cluster_anchor_text' });
 NewsSchema.index({ 'articles.source_tags': 1, updatedAt: -1 }, { background: false });
 
