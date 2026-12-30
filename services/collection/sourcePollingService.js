@@ -5,6 +5,7 @@ const { scoreArticlesRelevance } = require('../../utils/articleRelevance');
 const { persistLatestArticles } = require('../articles/latestPersistence');
 const { transitionSourceHealth } = require('../operations/sourceHealth');
 const { persistSourceRunLog } = require('../operations/sourceRunLogs');
+const SourceCheckRequest = require('../../models/sourceCheckRequest.model');
 const SourceHealth = require('../../models/sourceHealth.model');
 const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
@@ -44,6 +45,9 @@ let recoveryCutoff = null;
 let recoveryComplete = false;
 let recoveryPageLoading = false;
 let sourcePollingLeaseTimer = null;
+let sourceCheckTimer = null;
+let sourceCheckProcessing = false;
+let lastStaleSourceCheckAt = 0;
 let metricsPublishTimer = null;
 let intelligenceStage = 'idle';
 let intelligenceStageHeartbeatAt = null;
@@ -329,6 +333,7 @@ async function collectOneSource(source) {
     };
     let result;
     let healthResult;
+    let runLog = null;
   
     try {
       const config = loadRuntimeConfig();
@@ -420,11 +425,12 @@ async function collectOneSource(source) {
         completedAt: new Date(),
         durationMs: Date.now() - runStarted,
       };
-      await persistSourceRunLog(source, logResult, metrics).catch((error) => {
+      runLog = await persistSourceRunLog(source, logResult, metrics).catch((error) => {
         logger.error('Publisher collection run log persistence failed', { source: source.name, error });
+        return null;
       });
     }
-  
+    return runLog;
   } finally {
     activePolls -= 1;
     inFlightSources.delete(source.id);
@@ -432,6 +438,94 @@ async function collectOneSource(source) {
     drainSourcePollQueue();
   }
 }
+
+async function processManualSourceChecks() {
+  if (!started || stopped || sourcePollingLeaseLost || sourceCheckProcessing) return;
+  if (!sourcePollingLeaseExpiresAt || Date.now() >= sourcePollingLeaseExpiresAt.getTime()) return;
+  sourceCheckProcessing = true;
+
+  try {
+    const now = Date.now();
+    if (now - lastStaleSourceCheckAt >= 60000) {
+      lastStaleSourceCheckAt = now;
+      await SourceCheckRequest.updateMany(
+        { status: 'running', started_at: { $lt: new Date(now - SOURCE_POLLING_LEASE_DURATION_MS * 2) } },
+        { $set: { status: 'pending', started_at: null } }
+      );
+    }
+    const pending = await SourceCheckRequest.findOne({ status: 'pending' })
+      .sort({ requested_at: 1 }).lean();
+    if (!pending) return;
+    if (activePolls >= SOURCE_POLL_CONCURRENCY
+      || inFlightSources.has(pending.source_id)
+      || queuedSources.has(pending.source_id)) return;
+
+    const source = sourceRegistry.find((item) => item.id === pending.source_id);
+    if (!source) {
+      await SourceCheckRequest.updateOne(
+        { _id: pending._id, status: 'pending' },
+        { $set: { status: 'failed', completed_at: new Date(), error_code: 'SOURCE_NOT_CONFIGURED', error_message: 'Configured source no longer exists.' } }
+      );
+      return;
+    }
+
+    const claimed = await SourceCheckRequest.findOneAndUpdate(
+      { _id: pending._id, status: 'pending' },
+      { $set: { status: 'running', started_at: new Date() } },
+      { new: true }
+    ).lean();
+    if (!claimed) return;
+    if (activePolls >= SOURCE_POLL_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
+      await SourceCheckRequest.updateOne(
+        { _id: claimed._id, status: 'running' },
+        { $set: { status: 'pending', started_at: null } }
+      );
+      return;
+    }
+
+    try {
+      const runLog = await collectOneSource(source);
+      if (!runLog) {
+        await SourceCheckRequest.updateOne(
+          { _id: claimed._id, status: 'running' },
+          { $set: { status: 'failed', completed_at: new Date(), error_code: 'SOURCE_CHECK_NOT_EXECUTED', error_message: 'The source check did not complete.' } }
+        );
+        return;
+      }
+      await SourceCheckRequest.updateOne(
+        { _id: claimed._id, status: 'running' },
+        {
+          $set: {
+            status: 'completed',
+            result_status: runLog.status,
+            source_run_id: runLog.run_id,
+            completed_at: new Date(),
+            error_code: runLog.error_code || null,
+            error_message: runLog.error_message || null,
+          },
+        }
+      );
+    } catch (error) {
+      const safeError = normalizeSourceError(error);
+      await SourceCheckRequest.updateOne(
+        { _id: claimed._id, status: 'running' },
+        {
+          $set: {
+            status: 'failed',
+            completed_at: new Date(),
+            error_code: safeError.code,
+            error_message: safeError.message,
+          },
+        }
+      );
+    }
+  } catch (error) {
+    logger.error('Manual source check queue processing failed', { error });
+  } finally {
+    sourceCheckProcessing = false;
+  }
+}
+
 
 
 async function queueRecentArticlesForIntelligence() {
@@ -534,6 +628,8 @@ function stopSchedulingAfterLeaseLoss(message, error) {
   sourcePollingTimers.clear();
   if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
   sourcePollingLeaseTimer = null;
+  if (sourceCheckTimer) clearInterval(sourceCheckTimer);
+  sourceCheckTimer = null;
   if (error) {
     logger.error(message, { error });
   } else {
@@ -582,6 +678,10 @@ async function startSourcePolling() {
     leaseOwner: sourcePollingOwner,
   });
   scheduleMetricsPublish();
+  sourceCheckTimer = setInterval(() => {
+    processManualSourceChecks();
+  }, 2000);
+  sourceCheckTimer.unref();
   for (const source of sourceRegistry) {
     enqueueSourcePoll(source);
     const timer = setInterval(() => {
@@ -602,6 +702,8 @@ async function stopSourcePolling() {
   stopped = true;
   if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
   sourcePollingLeaseTimer = null;
+  if (sourceCheckTimer) clearInterval(sourceCheckTimer);
+  sourceCheckTimer = null;
   for (const timer of sourcePollingTimers.values()) clearInterval(timer);
   sourcePollingTimers.clear();
   sourcePollQueue.length = 0;
@@ -610,7 +712,7 @@ async function stopSourcePolling() {
   if (recoveryRetryTimer) clearTimeout(recoveryRetryTimer);
   recoveryRetryTimer = null;
   await intelligenceQueue;
-  while (activePolls > 0) await wait(100);
+  while (activePolls > 0 || sourceCheckProcessing) await wait(100);
   await SchedulerLease.updateOne(
     { _id: SOURCE_POLLING_LEASE_ID, owner: sourcePollingOwner },
     { $set: { lease_until: new Date() } }
@@ -662,4 +764,4 @@ async function getDistributedSourcePollingStatus() {
   };
 }
 
-module.exports = { startSourcePolling, stopSourcePolling, getSourcePollingStatus, getDistributedSourcePollingStatus, processIntelligenceQueue };
+module.exports = { startSourcePolling, stopSourcePolling, getSourcePollingStatus, getDistributedSourcePollingStatus, processIntelligenceQueue, processManualSourceChecks };
