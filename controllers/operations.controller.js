@@ -190,7 +190,7 @@ async function updateSourcePolicy(req, res) {
     if (body[field] !== undefined && typeof body[field] !== 'boolean') {
       return res.status(400).json({ error: field + ' must be a boolean' });
     }
-    update[field] = body[field] === true;
+    update[field] = body[field] === undefined ? field === 'attribution_required' : body[field] === true;
   }
   if (permissionStatus === 'unverified' || permissionStatus === 'restricted' || permissionStatus === 'blocked') {
     if (SOURCE_POLICY_BOOLEAN_FIELDS.some((field) => field !== 'attribution_required' && update[field])) {
