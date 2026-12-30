@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const News = require('../../models/news.model');
+const { applySourceRightsToList } = require('../../services/api/sourceRightsPolicy');
 const {
   parsePagination,
   escapeRegex,
@@ -82,7 +83,7 @@ async function getStoryArticles(req, res) {
     const right = new Date(b.published_at || 0).getTime();
     return right - left;
   });
-  return sendPage(res, req, articles.slice(pagination.skip, pagination.skip + pagination.limit), pagination, articles.length);
+  return sendPage(res, req, applySourceRightsToList(articles.slice(pagination.skip, pagination.skip + pagination.limit)), pagination, articles.length);
 }
 
 async function getStoryTimeline(req, res) {
