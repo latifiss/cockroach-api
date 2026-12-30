@@ -1,6 +1,8 @@
 const router = require('express').Router();
 const {
   authorizeOperations,
+  getSourcePolicies,
+  updateSourcePolicy,
   listApiClients,
   createApiClient,
   rotateApiClientKey,
@@ -18,6 +20,8 @@ const {
 } = require('../controllers/operations.controller');
 
 router.use(authorizeOperations);
+router.get('/source-policies', getSourcePolicies);
+router.put('/sources/:sourceId/policy', updateSourcePolicy);
 router.get('/api-clients', listApiClients);
 router.post('/api-clients', createApiClient);
 router.post('/api-clients/:clientId/rotate', rotateApiClientKey);
