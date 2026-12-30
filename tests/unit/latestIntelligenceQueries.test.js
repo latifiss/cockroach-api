@@ -101,7 +101,7 @@ test('logs startup recovery query counts and shape', async () => {
 });
 
 
-test('uses a stable article and document keyset cursor for later recovery pages', async () => {
+test('uses a stable document keyset cursor for later recovery pages', async () => {
   const calls = [];
   const logger = { info() {}, error() {} };
   const cursor = { _id: 'document-100' };
@@ -131,7 +131,7 @@ test('uses a stable article and document keyset cursor for later recovery pages'
       { _id: { $gt: cursor._id } },
     ],
   });
-  assert.deepEqual(calls[0].sort, { article_id: 1, _id: 1 });
+  assert.deepEqual(calls[0].sort, { _id: 1 });
   assert.equal(calls[0].limit, 50);
   assert.equal(calls[0].select, 'article_id _id');
 });
