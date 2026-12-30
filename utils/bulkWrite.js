@@ -24,10 +24,12 @@ async function bulkWriteInBatches(model, operations, options = {}) {
   const totals = { attempted: operations.length, batches: Math.ceil(operations.length / batchSize), upserted: 0, modified: 0, matched: 0, inserted: 0, deleted: 0 };
   for (let offset = 0, batchIndex = 0; offset < operations.length; offset += batchSize, batchIndex += 1) {
     const batch = operations.slice(offset, offset + batchSize);
+    await options.beforeBatch?.({ batch: batchIndex + 1, batches: totals.batches, batchSize: batch.length });
     options.onBatchStart?.({ batch: batchIndex + 1, batches: totals.batches, batchSize: batch.length });
     let result;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       try {
+        await options.beforeAttempt?.({ batch: batchIndex + 1, batches: totals.batches, batchSize: batch.length, attempt: attempt + 1 });
         result = await model.bulkWrite(batch, {
           ordered: options.ordered ?? false,
           ...(options.maxTimeMS ? { maxTimeMS: options.maxTimeMS } : {}),

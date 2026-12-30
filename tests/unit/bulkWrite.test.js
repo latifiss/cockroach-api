@@ -59,3 +59,33 @@ test('isTransientMongoError recognizes Mongo network timeout errors', () => {
   assert.equal(isTransientMongoError({ name: 'MongoNetworkTimeoutError' }), true);
   assert.equal(isTransientMongoError({ code: 11000, message: 'duplicate key' }), false);
 });
+
+test('bulkWriteInBatches checks ownership before every batch and retry attempt', async () => {
+  const checks = [];
+  let calls = 0;
+  const model = {
+    async bulkWrite(batch) {
+      calls += 1;
+      if (calls === 1) {
+        const error = new Error('connection timed out');
+        error.name = 'MongoNetworkTimeoutError';
+        throw error;
+      }
+      return { upsertedCount: batch.length, modifiedCount: 0 };
+    },
+  };
+  await bulkWriteInBatches(model, [1, 2, 3], {
+    batchSize: 2,
+    retryDelayMs: 1,
+    beforeBatch: async ({ batch }) => checks.push(`batch:${batch}`),
+    beforeAttempt: async ({ batch, attempt }) => checks.push(`attempt:${batch}:${attempt}`),
+  });
+  assert.deepEqual(checks, [
+    'batch:1',
+    'attempt:1:1',
+    'attempt:1:2',
+    'batch:2',
+    'attempt:2:1',
+  ]);
+  assert.equal(calls, 3);
+});
