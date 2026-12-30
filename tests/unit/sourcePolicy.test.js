@@ -28,10 +28,10 @@ test('source policy schema defaults to unverified with content permissions disab
 test('source policy update stores explicit reviewed permissions for a configured source', async () => {
   const original = SourcePolicy.findOneAndUpdate;
   let update;
-  SourcePolicy.findOneAndUpdate = async (filter, value) => {
+  SourcePolicy.findOneAndUpdate = (filter, value) => ({
     update = { filter, value };
-    return { lean: async () => ({ source_id: filter.source_id, ...value.$set }) };
-  };
+    lean: async () => ({ source_id: filter.source_id, ...value.$set }),
+  });
   try {
     const source = sourceRegistry[0];
     const res = response();
