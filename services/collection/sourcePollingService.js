@@ -425,11 +425,12 @@ async function collectOneSource(source) {
         completedAt: new Date(),
         durationMs: Date.now() - runStarted,
       };
-      await persistSourceRunLog(source, logResult, metrics).catch((error) => {
+      runLog = await persistSourceRunLog(source, logResult, metrics).catch((error) => {
         logger.error('Publisher collection run log persistence failed', { source: source.name, error });
+        return null;
       });
     }
-  
+    return runLog;
   } finally {
     activePolls -= 1;
     inFlightSources.delete(source.id);
