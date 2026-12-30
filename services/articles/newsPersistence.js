@@ -729,6 +729,7 @@ async function persistNewsClustersAppendOnly(News, clusters, options = {}) {
   let leaseLost = false;
   let renewalInFlight = null;
   const assertLease = () => {
+    options.assertLease?.();
     if (leaseLost) {
       const error = new Error('News cluster persistence stopped because its lease was lost');
       error.code = 'NEWS_CLUSTER_PERSISTENCE_LEASE_LOST';

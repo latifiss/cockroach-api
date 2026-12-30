@@ -456,6 +456,36 @@ test('rejects concurrent persistence when another worker owns the membership lea
   );
 });
 
+test('checks upstream lease ownership before beginning cluster persistence', async () => {
+  const model = {
+    db: {},
+    find() {
+      throw new Error('Cluster lookup must not run after upstream lease loss');
+    },
+  };
+  const leaseModel = {
+    findOneAndUpdate() {
+      return { lean: async () => ({ owner: 'test-owner' }) };
+    },
+    async create() {
+      return { owner: 'test-owner' };
+    },
+    async updateOne() {
+      return { matchedCount: 1 };
+    },
+  };
+  const error = new Error('source polling lease lost');
+  error.code = 'NEWS_SOURCE_POLLING_LEASE_LOST';
+
+  await assert.rejects(
+    persistNewsClusters(model, [[article('article-1')]], {
+      leaseModel,
+      assertLease() { throw error; },
+    }),
+    (received) => received === error
+  );
+});
+
 test('stops before the next cluster batch when lease ownership is lost', async () => {
   let leaseChecks = 0;
   const writes = [];
