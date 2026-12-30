@@ -569,7 +569,7 @@ async function processWebhookDeliveryQueue() {
       logger.debug('Webhook delivery processed', { status: result.status });
     }
   } catch (error) {
-    logger.error('Webhook delivery queue processing failed', { error });
+    logger.error('Webhook delivery queue processing failed', { code: error.code || 'WEBHOOK_QUEUE_FAILED' });
   } finally {
     webhookDeliveryProcessing = false;
   }
