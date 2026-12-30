@@ -182,9 +182,3 @@ components:
       in: query
       name: to
       schema: { type: string, format: date-time }
-
-  /../operations/source-policies:
-    get:
-      summary: List publisher permission reviews
-      responses:
-        '200': { description: Configured publisher rights and review status }
