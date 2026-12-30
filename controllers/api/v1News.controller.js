@@ -59,9 +59,9 @@ async function listArticles(req, res, extra = {}) {
   if (built.error) return sendError(res, 400, built.error.code, built.error.message, requestId);
   try {
     const [articles, total] = await Promise.all([
-      Latest.find(built.filter).sort({ published_at: -1, first_seen_at: -1, _id: -1 })
-        .skip(pagination.skip).limit(pagination.limit).lean(),
-      Latest.countDocuments(built.filter),
+      Latest.find(built.filter).select('-content').sort({ published_at: -1, first_seen_at: -1, _id: -1 })
+        .skip(pagination.skip).limit(pagination.limit).maxTimeMS(10000).lean(),
+      Latest.countDocuments(built.filter).maxTimeMS(10000),
     ]);
     return sendPage(res, req, articles, pagination, total);
   } catch {
@@ -102,7 +102,7 @@ async function getArticle(req, res) {
     return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', createRequestId(req));
   }
   try {
-    const article = await Latest.findOne({ article_id: articleId }).lean();
+    const article = await Latest.findOne({ article_id: articleId }).select('-content').maxTimeMS(10000).lean();
     if (!article) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', createRequestId(req));
     return res.json({ data: article, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
   } catch {
