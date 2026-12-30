@@ -4,12 +4,12 @@ const SourceHealth = require('../../models/sourceHealth.model');
 const { getSourceHealth } = require('../../controllers/operations.controller');
 
 test('source health endpoint fills in names for legacy records', async () => {
-  const originalFind = SourceHealth.find;
+  const originals = { find: SourceHealth.find, countDocuments: SourceHealth.countDocuments };
   let response;
   SourceHealth.find = () => ({
-    sort() {
-      return this;
-    },
+    sort() { return this; },
+    skip() { return this; },
+    limit() { return this; },
     async lean() {
       return [
         { source_id: 'fetchGraphicSportsArticles', source_name: '' },
@@ -18,6 +18,8 @@ test('source health endpoint fills in names for legacy records', async () => {
       ];
     },
   });
+
+  SourceHealth.countDocuments = async () => 3;
 
   try {
     await getSourceHealth({ query: {} }, {
@@ -37,6 +39,7 @@ test('source health endpoint fills in names for legacy records', async () => {
     assert.equal(response.sources[2].domain_url, 'lifehacker.com');
     assert.equal(response.sources[2].source_category, 'Science & Health');
   } finally {
-    SourceHealth.find = originalFind;
+    SourceHealth.find = originals.find;
+    SourceHealth.countDocuments = originals.countDocuments;
   }
 });
