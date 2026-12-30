@@ -1,6 +1,8 @@
 function getSourceDomain(source) {
+  const value = String(source.domain_url || source.baseUrl || '').trim();
   try {
-    return new URL(source.domain_url || source.baseUrl).hostname.toLowerCase();
+    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : 'https://' + value);
+    return url.hostname.toLowerCase().replace(/^www\./, '');
   } catch {
     return String(source.id || 'unknown').toLowerCase();
   }
