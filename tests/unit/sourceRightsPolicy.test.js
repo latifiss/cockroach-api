@@ -3,9 +3,17 @@ const assert = require('node:assert/strict');
 const { sourceRegistry } = require('../../services/collection');
 const {
   getArticleRights,
+  getRightsCoverage,
   applySourceRights,
   applySourceRightsToList,
 } = require('../../services/api/sourceRightsPolicy');
+
+test('rights coverage makes unresolved publisher reviews visible', () => {
+  const coverage = getRightsCoverage();
+  assert.equal(coverage.total, sourceRegistry.length);
+  assert.equal(coverage.reviewed + coverage.review_required, coverage.total);
+  assert.equal(coverage.unverified, coverage.review_required);
+});
 
 test('unknown publishers are treated as unverified and cannot redistribute descriptions or images', () => {
   const rights = getArticleRights({ source_id: 'not-configured' });
