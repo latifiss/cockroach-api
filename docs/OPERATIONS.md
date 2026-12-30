@@ -15,6 +15,7 @@ The application validates these environment variables at startup:
 | COLLECTION_RETRY_ATTEMPTS | 1 | Retry count after a failed attempt |
 | COLLECTION_RETRY_DELAY_MS | 500 | Base retry delay |
 | OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
+| SOURCE_RUN_LOG_RETENTION_DAYS | 30 | Retention period for detailed per-source collection attempts |
 
 Set a long, random OPS_API_TOKEN before exposing the operations routes. When it is not configured, the operations routes return 404 rather than exposing operational data.
 
@@ -28,13 +29,20 @@ In an API client's Bearer Token auth setting, enter only the token value; the cl
 
 All endpoints below require the header `Authorization: Bearer <OPS_API_TOKEN>`.\n\n- `GET /api/operations/health/summary` — high-level status for configured sources, the latest pipeline run, and the scheduler lease. Unseen configured sources count as `unknown`; the endpoint does not assume they are healthy.\n- `GET /api/operations/health/pipeline` — latest ten persisted pipeline runs, the latest stage and outcome, elapsed time, and scheduler lease state.\n
 
-- `GET /api/operations/sources` — source health. Optional `status=healthy|degraded|failing|unknown`.
+- `GET /api/operations/sources` — paginated source health. Optional `status=healthy|degraded|failing|unknown`, `page`, and `limit`.
+- `GET /api/operations/sources/failures` — paginated degraded and failing sources.
+- `GET /api/operations/sources/history` — paginated source run history. Optional `sourceId` and `status=succeeded|partial|failed`.
+- `GET /api/operations/sources/:sourceId` — current health and the latest ten collection attempts for one source.
 - `GET /api/operations/collections` — paginated collection-run history. Optional `page`, `limit`, and `status`.
 - `GET /api/operations/collections/:id` — source-by-source outcome details for one collection run.
 
 ## Publisher retry behavior
 
 Publisher collection retries transient network failures, request timeouts, HTTP 429 responses and HTTP 5xx responses only. HTTP 429 honors a valid `Retry-After` header when available; otherwise retries use capped exponential backoff with jitter. Permanent HTTP 4xx responses such as 401, 403 and 404, and parser/schema failures, are recorded without an automatic retry. A successful empty feed remains a successful source run.
+
+## Per-source collection history
+
+The active source-polling worker writes one structured run record per source attempt, including elapsed time, attempts/retries, fetched and valid item counts, rejected and duplicate counts, inserted/updated/unchanged article counts, stage, and safe error classification. Detailed records expire after `SOURCE_RUN_LOG_RETENTION_DAYS` (default 30 days); current source-health summaries remain separate and are not TTL-deleted.
 
 ## Pipeline behavior
 
