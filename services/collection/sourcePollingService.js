@@ -697,6 +697,7 @@ async function startSourcePolling() {
     sources: sourceRegistry.length,
     pollIntervalMs: POLL_INTERVAL_MS,
     concurrency: SOURCE_POLL_CONCURRENCY,
+    domainConcurrency: SOURCE_DOMAIN_CONCURRENCY,
     leaseOwner: sourcePollingOwner,
   });
   scheduleMetricsPublish();
@@ -774,6 +775,7 @@ async function getDistributedSourcePollingStatus() {
     pendingIntelligenceArticles: isLocalOwner ? pendingArticleIds.size : (lease?.polling_metrics?.pendingIntelligenceArticles ?? null),
     mongoPersistence: isLocalOwner ? getMongoPersistenceStatus() : (lease?.polling_metrics?.mongoPersistence ?? null),
     activePolls: isLocalOwner ? activePolls : (lease?.polling_metrics?.activePolls ?? null),
+    activeDomains: isLocalOwner ? Object.fromEntries(activeDomains) : (lease?.polling_metrics?.activeDomains ?? null),
     inFlightSources: isLocalOwner ? [...inFlightSources] : (lease?.polling_metrics?.inFlightSources ?? null),
     intelligenceStage: lease?.polling_metrics?.intelligenceStage ?? (isLocalOwner ? intelligenceStage : null),
     lastQueueTriggeredAt: lease?.polling_metrics?.lastQueueTriggeredAt ?? null,
