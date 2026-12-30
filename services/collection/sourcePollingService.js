@@ -702,6 +702,8 @@ async function stopSourcePolling() {
   stopped = true;
   if (sourcePollingLeaseTimer) clearInterval(sourcePollingLeaseTimer);
   sourcePollingLeaseTimer = null;
+  if (sourceCheckTimer) clearInterval(sourceCheckTimer);
+  sourceCheckTimer = null;
   for (const timer of sourcePollingTimers.values()) clearInterval(timer);
   sourcePollingTimers.clear();
   sourcePollQueue.length = 0;
