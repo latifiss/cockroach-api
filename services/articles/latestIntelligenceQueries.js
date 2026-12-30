@@ -42,17 +42,30 @@ async function findQueuedAndRecentArticles(Latest, { queuedIds, cutoff, limit, l
   return results.map((result) => result.value);
 }
 
-function findRecentlyIngestedArticles(Latest, { cutoff, limit, logger }) {
-  return runLatestQuery(logger, 'startup-recovery', limit, () => (
-    Latest.find({
+function findRecentlyIngestedArticles(Latest, { cutoff, limit, cursor = null, logger }) {
+  const dateFilter = {
+    $or: [
+      { first_seen_at: { $gte: cutoff } },
+      { published_at: { $gte: cutoff } },
+    ],
+  };
+  const cursorFilter = cursor
+    ? {
       $or: [
-        { first_seen_at: { $gte: cutoff } },
-        { published_at: { $gte: cutoff } },
+        { article_id: { $gt: cursor.article_id } },
+        { article_id: cursor.article_id, _id: { $gt: cursor._id } },
       ],
-    })
-      .sort({ first_seen_at: -1, published_at: -1 })
+    }
+    : null;
+  const filter = cursorFilter
+    ? { $and: [dateFilter, cursorFilter] }
+    : dateFilter;
+
+  return runLatestQuery(logger, 'startup-recovery', limit, () => (
+    Latest.find(filter)
+      .sort({ article_id: 1, _id: 1 })
       .limit(limit)
-      .select('article_id')
+      .select('article_id _id')
       .lean()
   ));
 }
