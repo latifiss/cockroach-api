@@ -47,6 +47,7 @@ let recoveryPageLoading = false;
 let sourcePollingLeaseTimer = null;
 let sourceCheckTimer = null;
 let sourceCheckProcessing = false;
+let lastStaleSourceCheckAt = 0;
 let metricsPublishTimer = null;
 let intelligenceStage = 'idle';
 let intelligenceStageHeartbeatAt = null;
@@ -443,6 +444,14 @@ async function processManualSourceChecks() {
   sourceCheckProcessing = true;
 
   try {
+    const now = Date.now();
+    if (now - lastStaleSourceCheckAt >= 60000) {
+      lastStaleSourceCheckAt = now;
+      await SourceCheckRequest.updateMany(
+        { status: 'running', started_at: { $lt: new Date(now - SOURCE_POLLING_LEASE_DURATION_MS * 2) } },
+        { $set: { status: 'pending', started_at: null } }
+      );
+    }
     const pending = await SourceCheckRequest.findOne({ status: 'pending' })
       .sort({ requested_at: 1 }).lean();
     if (!pending) return;
@@ -700,7 +709,7 @@ async function stopSourcePolling() {
   if (recoveryRetryTimer) clearTimeout(recoveryRetryTimer);
   recoveryRetryTimer = null;
   await intelligenceQueue;
-  while (activePolls > 0) await wait(100);
+  while (activePolls > 0 || sourceCheckProcessing) await wait(100);
   await SchedulerLease.updateOne(
     { _id: SOURCE_POLLING_LEASE_ID, owner: sourcePollingOwner },
     { $set: { lease_until: new Date() } }
