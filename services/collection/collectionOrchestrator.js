@@ -1,5 +1,11 @@
 const { mapWithConcurrency } = require('./limitConcurrency');
 
+const RETRYABLE_NETWORK_CODES = new Set([
+  'SOURCE_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED',
+  'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+]);
+
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -8,7 +14,7 @@ function withTimeout(promise, timeoutMs, sourceId) {
   let timeout;
   const timeoutPromise = new Promise((_, reject) => {
     timeout = setTimeout(() => {
-      const error = new Error(`Source ${sourceId} exceeded ${timeoutMs}ms timeout`);
+      const error = new Error('Source ' + sourceId + ' exceeded ' + timeoutMs + 'ms timeout');
       error.code = 'SOURCE_TIMEOUT';
       reject(error);
     }, timeoutMs);
@@ -16,14 +22,35 @@ function withTimeout(promise, timeoutMs, sourceId) {
   return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
 }
 
+function getHttpStatus(error) {
+  const directStatus = Number(error?.status || error?.response?.status);
+  if (directStatus >= 100 && directStatus <= 599) return directStatus;
+  const codeStatus = String(error?.code || '').match(/(?:HTTP_)?([45]\d{2})/i)?.[1];
+  if (codeStatus) return Number(codeStatus);
+  return Number(String(error?.message || '').match(/\b(?:HTTP\s*)?(4\d{2}|5\d{2})\b/i)?.[1]) || null;
+}
+
+function isRetryableSourceError(error) {
+  const status = getHttpStatus(error);
+  if (status) return status === 429 || status >= 500;
+  return RETRYABLE_NETWORK_CODES.has(String(error?.code || '').toUpperCase());
+}
+
+function getRetryDelay(error, attempt, baseDelayMs) {
+  const retryAfter = error?.response?.headers?.['retry-after'] || error?.headers?.['retry-after'];
+  if (retryAfter !== undefined) {
+    const seconds = Number(retryAfter);
+    const retryAt = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : new Date(retryAfter).getTime();
+    if (Number.isFinite(retryAt)) return Math.max(0, Math.min(60000, retryAt - Date.now()));
+  }
+  const exponentialDelay = Math.min(60000, baseDelayMs * (2 ** attempt));
+  return Math.round(exponentialDelay * (0.5 + Math.random() * 0.5));
+}
+
 function normalizeSourceError(error) {
   const message = typeof error === 'string' ? error : error?.message || 'Source collection failed';
-  const status = Number(error?.status || error?.response?.status || message.match(/\b(?:HTTP\s*)?(4\d{2}|5\d{2})\b/i)?.[1]);
-  return {
-    name: error?.name || 'Error',
-    code: error?.code || (status ? `HTTP_${status}` : 'SOURCE_FETCH_FAILED'),
-    message,
-  };
+  const status = getHttpStatus(error);
+  return { name: error?.name || 'Error', code: error?.code || (status ? 'HTTP_' + status : 'SOURCE_FETCH_FAILED'), message };
 }
 
 function getSourceMetadata(source, payload = {}) {
@@ -46,8 +73,10 @@ async function executeSource(source, options) {
   const started = Date.now();
   const metadata = getSourceMetadata(source);
   let lastError;
+  let attempts = 0;
 
   for (let attempt = 0; attempt <= options.retryAttempts; attempt += 1) {
+    attempts = attempt + 1;
     try {
       const payload = await withTimeout(Promise.resolve().then(() => source.fetch()), options.timeoutMs, source.id);
       const sourcePayload = payload && typeof payload === 'object' ? payload : {};
@@ -66,7 +95,7 @@ async function executeSource(source, options) {
         sourceName: source.name || sourcePayload.source_name || source.id,
         ...resolvedMetadata,
         status: 'succeeded',
-        attempts: attempt + 1,
+        attempts,
         startedAt,
         completedAt: new Date(),
         durationMs: Date.now() - started,
@@ -84,7 +113,8 @@ async function executeSource(source, options) {
       };
     } catch (error) {
       lastError = error;
-      if (attempt < options.retryAttempts) await delay(options.retryDelayMs * (attempt + 1));
+      if (attempt >= options.retryAttempts || !isRetryableSourceError(error)) break;
+      await delay(getRetryDelay(error, attempt, options.retryDelayMs));
     }
   }
 
@@ -94,7 +124,7 @@ async function executeSource(source, options) {
     sourceName: source.name || source.id,
     ...metadata,
     status: 'failed',
-    attempts: options.retryAttempts + 1,
+    attempts,
     startedAt,
     completedAt: new Date(),
     durationMs: Date.now() - started,
@@ -146,4 +176,4 @@ async function runCollection(registry, options = {}) {
   };
 }
 
-module.exports = { runCollection, executeSource, normalizeSourceError };
+module.exports = { runCollection, executeSource, normalizeSourceError, isRetryableSourceError, getHttpStatus };
