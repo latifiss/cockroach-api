@@ -32,6 +32,10 @@ All endpoints below require the header `Authorization: Bearer <OPS_API_TOKEN>`.\
 - `GET /api/operations/collections` — paginated collection-run history. Optional `page`, `limit`, and `status`.
 - `GET /api/operations/collections/:id` — source-by-source outcome details for one collection run.
 
+## Publisher retry behavior
+
+Publisher collection retries transient network failures, request timeouts, HTTP 429 responses and HTTP 5xx responses only. HTTP 429 honors a valid `Retry-After` header when available; otherwise retries use capped exponential backoff with jitter. Permanent HTTP 4xx responses such as 401, 403 and 404, and parser/schema failures, are recorded without an automatic retry. A successful empty feed remains a successful source run.
+
 ## Pipeline behavior
 
 The scheduler runs the unified collection, canonicalization, persistence and clustering pipeline every 30 minutes (UTC). The legacy latest and clustering job modules now re-export the unified scheduler rather than running independent collectors.
