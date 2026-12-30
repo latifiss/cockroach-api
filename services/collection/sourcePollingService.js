@@ -41,6 +41,7 @@ let recoveryRetryTimer = null;
 let recoveryCursor = null;
 let recoveryCutoff = null;
 let recoveryComplete = false;
+let recoveryPageLoading = false;
 let sourcePollingLeaseTimer = null;
 let metricsPublishTimer = null;
 let intelligenceStage = 'idle';
@@ -378,25 +379,30 @@ async function collectOneSource(source) {
 
 
 async function queueRecentArticlesForIntelligence() {
-  if (stopped || recoveryComplete) return;
-  recoveryCutoff ||= new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const recent = await findRecentlyIngestedArticles(Latest, {
-    cutoff: recoveryCutoff,
-    limit: INTELLIGENCE_ARTICLE_LIMIT,
-    cursor: recoveryCursor,
-    logger,
-  });
-  if (recent.length) {
-    const lastArticle = recent[recent.length - 1];
-    recoveryCursor = { _id: lastArticle._id };
+  if (stopped || recoveryComplete || recoveryPageLoading) return;
+  recoveryPageLoading = true;
+  try {
+    recoveryCutoff ||= new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recent = await findRecentlyIngestedArticles(Latest, {
+      cutoff: recoveryCutoff,
+      limit: INTELLIGENCE_ARTICLE_LIMIT,
+      cursor: recoveryCursor,
+      logger,
+    });
+    if (recent.length) {
+      const lastArticle = recent[recent.length - 1];
+      recoveryCursor = { _id: lastArticle._id };
+    }
+    recoveryComplete = recent.length < INTELLIGENCE_ARTICLE_LIMIT;
+    logger.info('Startup intelligence recovery page loaded', {
+      articles: recent.length,
+      pageLimit: INTELLIGENCE_ARTICLE_LIMIT,
+      recoveryComplete,
+    });
+    if (recent.length) scheduleIntelligence(recent.map((article) => article.article_id).filter(Boolean));
+  } finally {
+    recoveryPageLoading = false;
   }
-  recoveryComplete = recent.length < INTELLIGENCE_ARTICLE_LIMIT;
-  logger.info('Startup intelligence recovery page loaded', {
-    articles: recent.length,
-    pageLimit: INTELLIGENCE_ARTICLE_LIMIT,
-    recoveryComplete,
-  });
-  if (recent.length) scheduleIntelligence(recent.map((article) => article.article_id).filter(Boolean));
 }
 
 function retryStartupRecovery(error) {
@@ -489,6 +495,7 @@ async function startSourcePolling() {
   recoveryCursor = null;
   recoveryCutoff = null;
   recoveryComplete = false;
+  recoveryPageLoading = false;
   sourcePollingLeaseLost = false;
   sourcePollingLeaseExpiresAt = new Date(Date.now() + SOURCE_POLLING_LEASE_DURATION_MS);
   sourcePollingLeaseTimer = setInterval(() => {
