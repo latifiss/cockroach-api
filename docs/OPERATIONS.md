@@ -26,9 +26,18 @@
 | INTELLIGENCE_ARTICLE_LIMIT | 1000 | Maximum article candidates loaded per intelligence batch |
 | SOURCE_RUN_LOG_RETENTION_DAYS | 3 | Detailed per-source run log retention |
 | SOURCE_CHECK_REQUEST_RETENTION_DAYS | 3 | Manual source check request retention |
-| OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
+| OPS_API_TOKEN | — | Bearer token protecting operational endpoints and API client administration |
+| API_AUTH_REQUIRED | true in production | Require an API key for versioned read endpoints |
+| API_IP_RATE_LIMIT_PER_MINUTE | 120 | Distributed per-IP limit for unauthenticated development access |
+| SOURCE_MAX_RESPONSE_BYTES | 5242880 | Maximum publisher response body size |
+| SOURCE_HTTP_CACHE_RETENTION_DAYS | 30 | Conditional publisher feed cache retention |
+| SOURCE_HTTP_USER_AGENT | TheNewsAPI/1.0 | Publisher request identity |
 
 Set a long, random `OPS_API_TOKEN` before exposing operations routes. When it is not configured, operations routes return 404 rather than exposing operational data.
+
+## API client access
+
+The versioned read API accepts `x-api-key`. Production requires keys by default; set `API_AUTH_REQUIRED=false` only when deliberately operating a public, IP-limited development/read surface. Keys are generated with 256 bits of randomness and only SHA-256 hashes are stored. A key is shown once at creation or rotation. Operations endpoints for client administration require the existing `OPS_API_TOKEN` and support listing, creation, rotation and revocation. Client scopes are `news:read`, `stories:read` and `sources:read`. Minute rate limits and daily/monthly quotas are enforced with MongoDB atomic usage buckets shared across API workers. Rate-limit responses return HTTP 429 and `Retry-After`.
 
 ## Operational endpoints
 
@@ -36,6 +45,10 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /api/operations/api-clients` | List API clients without secret hashes |
+| `POST /api/operations/api-clients` | Create a client and reveal its API key once |
+| `POST /api/operations/api-clients/:clientId/rotate` | Rotate a client key and invalidate the previous key |
+| `POST /api/operations/api-clients/:clientId/revoke` | Revoke a client key |
 | `GET /api/operations/health/summary` | Configured source health, active source-polling state, queue metrics and recent pipeline state |
 | `GET /api/operations/health/pipeline` | Pipeline lifecycle, source-polling lease, current stage and recent persisted runs |
 | `GET /api/operations/sources?page=1&limit=20&status=healthy` | Paginated current source health |
