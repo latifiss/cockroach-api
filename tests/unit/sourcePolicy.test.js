@@ -29,8 +29,10 @@ test('source policy update stores explicit reviewed permissions for a configured
   const original = SourcePolicy.findOneAndUpdate;
   let update;
   SourcePolicy.findOneAndUpdate = (filter, value) => ({
-    update = { filter, value };
-    lean: async () => ({ source_id: filter.source_id, ...value.$set }),
+    lean: async () => {
+      update = { filter, value };
+      return { source_id: filter.source_id, ...value.$set };
+    },
   });
   try {
     const source = sourceRegistry[0];
