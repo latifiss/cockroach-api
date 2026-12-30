@@ -97,6 +97,9 @@ async function requestFeed(urlValue, options = {}) {
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     const resolved = await (options.resolveHost || resolvePublicHost)(url.hostname);
+    if (!resolved?.address || isBlockedAddress(resolved.address)) {
+      throw Object.assign(new Error('Publisher URL resolves to a restricted network address'), { code: 'SSRF_BLOCKED' });
+    }
     const headers = {
       'User-Agent': options.userAgent || USER_AGENT,
       Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, application/json;q=0.8, */*;q=0.5',
