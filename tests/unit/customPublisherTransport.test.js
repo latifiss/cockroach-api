@@ -133,3 +133,15 @@ test('custom Axios instances receive the same publisher transport controls', asy
   assert.equal(captured.headers['X-Publisher-Client'], 'custom-adapter');
   assert.equal(cache.value.body.toString(), '<html/>');
 });
+
+
+test('authenticated publisher responses are bounded but are not stored in shared cache', async () => {
+  const cache = createCache();
+  const client = axios.create();
+  await client.get('https://publisher.example/private.json', {
+    headers: { Authorization: 'Bearer private-token' },
+    __publisherTransportOptions: { cacheModel: cache, resolveHost },
+    adapter: async (config) => response(config, 200, '{"private":true}', { 'content-type': 'application/json' }),
+  });
+  assert.equal(cache.value, null);
+});
