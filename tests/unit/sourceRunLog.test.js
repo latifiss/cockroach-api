@@ -10,5 +10,5 @@ test('source run logs retain per-source metrics and expire by explicit retention
   assert.ok(SourceRunLog.schema.path('fetched_count'));
   assert.ok(SourceRunLog.schema.path('rejected_count'));
   assert.ok(SourceRunLog.schema.path('duplicate_count'));
-  assert.ok(SourceRunLog.schema.path('error_stage') === undefined);
+  assert.deepEqual(SourceRunLog.schema.path('stage').enumValues, ['collection', 'normalization', 'persistence', 'completed']);
 });
