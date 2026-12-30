@@ -88,7 +88,7 @@ test('webhook delivery sends a timestamped HMAC signature and records success', 
   assert.equal(model.updates[0].status, 'delivered');
 });
 
-test('webhook delivery retries transient server errors and records a future retry', async () => {
+test('webhook delivery fails permanently when its subscription is inactive', async () => {
   const delivery = {
     _id: 'delivery-doc',
     event_id: 'event-2',
@@ -107,6 +107,33 @@ test('webhook delivery retries transient server errors and records a future retr
   assert.equal(result.status, 'failed');
   assert.equal(model.updates[0].status, 'failed');
   assert.equal(model.updates[0].last_error_code, 'SUBSCRIPTION_INACTIVE');
+});
+
+
+test('webhook delivery retries transient server errors and records a future retry', async () => {
+  process.env.WEBHOOK_ENCRYPTION_KEY = signingKey;
+  const encrypted = encryptSecret('whsec_retry-test');
+  const delivery = {
+    _id: 'delivery-doc',
+    event_id: 'event-retry',
+    subscription_id: 'sub-retry',
+    client_id: 'client-retry',
+    event_type: 'story.updated',
+    payload: { id: 'event-retry', type: 'story.updated' },
+    attempt_count: 1,
+  };
+  const model = createDeliveryModel(delivery);
+  const result = await deliverOneWebhook({
+    deliveryModel: model,
+    subscriptionModel: { findOne: () => ({ lean: async () => ({ url: 'https://hooks.example.com/events', ...encrypted }) }) },
+    resolveHost: async () => ({ address: '93.184.216.34', family: 4 }),
+    httpClient: { post: async () => { throw Object.assign(new Error('Unavailable'), { response: { status: 503, headers: {} } }); } },
+    assertLease: async () => {},
+  });
+  assert.equal(result.status, 'pending');
+  assert.equal(model.updates[0].status, 'pending');
+  assert.equal(model.updates[0].last_http_status, 503);
+  assert.ok(model.updates[0].next_attempt_at instanceof Date);
 });
 
 test('webhook delivery marks an unsafe destination terminal without retrying', async () => {
