@@ -26,7 +26,7 @@ async function persistSourceRunLog(source, result, metrics = {}) {
     domain_url: source.domain_url || '',
     source_category: source.source_category || 'News',
     status,
-    stage: metrics.errorStage || 'collection',
+    stage: metrics.processingError ? metrics.errorStage : result.status === 'failed' ? 'collection' : 'completed',
     attempts: Math.max(1, Number(result.attempts) || 1),
     retry_count: Math.max(0, (Number(result.attempts) || 1) - 1),
     fetched_count: Number(result.articleCount) || 0,
