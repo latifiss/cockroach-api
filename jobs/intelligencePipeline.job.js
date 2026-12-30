@@ -222,13 +222,6 @@ async function executePipeline() {
       batches: clusterPersistence.batches,
     });
 
-    currentStage = 'cache_refresh';
-    currentStageStartedAt = Date.now();
-    assertLeaseOwnership();
-    await updatePipelineStage(collectionRun._id, currentStage);
-    const { updateNewsCache } = require('../controllers/news/feed.controller');
-    await updateNewsCache();
-
     assertLeaseOwnership();
     const completedAt = new Date();
     await CollectionRun.updateOne(
