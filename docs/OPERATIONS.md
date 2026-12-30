@@ -55,6 +55,8 @@ RSS adapters using `rss-parser.parseURL` are routed through the shared HTTP tran
 
 ## Publisher rights and permissions
 
+Rights reviews are stored in the `source_policies` collection. Operations users can inspect all configured sources with `GET /api/operations/source-policies` and record a review with `PUT /api/operations/sources/:sourceId/policy`. The policy records acquisition method, permission status, license and terms URL, attribution, separate headline/excerpt/full-text/image permissions, redistribution permission, retention days, reviewer and review-due date. `unverified`, `restricted` and `blocked` sources cannot be granted content permissions. Public source metadata exposes the reviewed rights fields but not internal review notes.
+
 Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative; source-by-source legal review remains a required operational task.
 
 ## Publisher retry behavior
