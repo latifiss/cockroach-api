@@ -1,5 +1,5 @@
 const { sourceRegistry } = require('./index');
-const { executeSource } = require('./collectionOrchestrator');
+const { executeSource, normalizeSourceError } = require('./collectionOrchestrator');
 const { normalizeArticle, deduplicateCanonicalArticles } = require('../articles/canonicalArticle');
 const { scoreArticlesRelevance } = require('../../utils/articleRelevance');
 const { persistLatestArticles } = require('../articles/latestPersistence');
@@ -384,8 +384,8 @@ async function collectOneSource(source) {
       }
     } catch (error) {
       metrics.processingError = {
+        ...normalizeSourceError(error),
         code: error.code || 'SOURCE_PROCESSING_FAILED',
-        message: error.message || 'Source processing failed',
       };
       logger.error('Publisher collection or processing failed', {
         source: source.name,
