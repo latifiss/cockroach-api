@@ -82,7 +82,7 @@ function sanitizedUrl(url) {
 
 async function requestFeed(urlValue, options = {}) {
   let url = validatePublisherUrl(urlValue);
-  const key = cacheKey(url);
+  let key = cacheKey(url);
   const cache = options.cacheModel || SourceHttpCache;
   let cached = await cache.findOne({ cache_key: key }).lean();
   const maxBytes = options.maxBytes || MAX_RESPONSE_BYTES;
@@ -123,7 +123,8 @@ async function requestFeed(urlValue, options = {}) {
         throw Object.assign(new Error('Publisher redirect limit exceeded'), { code: 'REDIRECT_LIMIT' });
       }
       url = validatePublisherUrl(new URL(location, url).toString());
-      cached = null;
+      key = cacheKey(url);
+      cached = await cache.findOne({ cache_key: key }).lean();
       continue;
     }
 
