@@ -93,7 +93,11 @@ test('collection retries a failed source within configured policy', async () => 
   let attempts = 0;
   const registry = createSourceRegistry([async () => {
     attempts += 1;
-    if (attempts === 1) throw new Error('temporary');
+    if (attempts === 1) {
+      const error = new Error('temporary');
+      error.code = 'ECONNRESET';
+      throw error;
+    }
     return { articles: [] };
   }]);
   const result = await runCollection(registry, { retryAttempts: 1, retryDelayMs: 0, timeoutMs: 100 });
