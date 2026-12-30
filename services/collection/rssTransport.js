@@ -225,8 +225,9 @@ function installSafeAxiosTransport(client = axios) {
     }
     const cacheModel = transportOptions.cacheModel || SourceHttpCache;
     const key = cacheKey(url);
-    const cached = await cacheModel.findOne({ cache_key: key }).lean();
     const headers = config.headers || {};
+    const cacheEnabled = !headers.Authorization && !headers.authorization && !headers.Cookie && !headers.cookie;
+    const cached = cacheEnabled ? await cacheModel.findOne({ cache_key: key }).lean() : null;
     if (cached?.etag && !headers['If-None-Match'] && !headers['if-none-match']) headers['If-None-Match'] = cached.etag;
     if (cached?.last_modified && !headers['If-Modified-Since'] && !headers['if-modified-since']) headers['If-Modified-Since'] = cached.last_modified;
 
@@ -255,6 +256,7 @@ function installSafeAxiosTransport(client = axios) {
       responseType,
       redirectCount: config.__publisherRedirectCount || 0,
       cacheModel,
+      cacheEnabled,
     };
     return config;
   });
@@ -288,7 +290,7 @@ function installSafeAxiosTransport(client = axios) {
         throw Object.assign(new Error('Publisher returned 304 without a cached response body'), { code: 'CACHE_MISS_304' });
       }
       body = Buffer.from(state.cached.body);
-      await state.cacheModel.updateOne({ cache_key: state.key }, { $set: { fetched_at: new Date() } });
+      if (state.cacheEnabled) await state.cacheModel.updateOne({ cache_key: state.key }, { $set: { fetched_at: new Date() } });
       response.status = 200;
     } else {
       body = Buffer.from(response.data || []);
@@ -299,7 +301,7 @@ function installSafeAxiosTransport(client = axios) {
       if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
         throw Object.assign(new Error('Publisher response exceeded the configured size limit'), { code: 'RESPONSE_TOO_LARGE' });
       }
-      await state.cacheModel.updateOne(
+      if (state.cacheEnabled) await state.cacheModel.updateOne(
         { cache_key: state.key },
         {
           $set: {
