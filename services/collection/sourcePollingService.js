@@ -315,117 +315,117 @@ async function collectOneSource(source) {
   scheduleMetricsPublish();
 
   try {
-  const runStartedAt = new Date();
-  const runStarted = Date.now();
-  const metrics = {
-    validCount: 0,
-    rejectedCount: 0,
-    duplicateCount: 0,
-    newCount: 0,
-    updatedCount: 0,
-    metadataUpdatedCount: 0,
-    unchangedCount: 0,
-    errorStage: 'collection',
-  };
-  let result;
-  let healthResult;
-
-  try {
-    const config = loadRuntimeConfig();
-    result = await executeSource(source, {
-      timeoutMs: config.collectionTimeoutMs,
-      retryAttempts: config.collectionRetryAttempts,
-      retryDelayMs: config.collectionRetryDelayMs,
-    });
-    healthResult = result;
-    metrics.parsedCount = result.articleCount;
-
-    if (result.status === 'succeeded') {
-      metrics.errorStage = 'normalization';
-      const normalizedItems = result.articles
-        .map((article) => normalizeArticle(article, result.source))
-        .filter(Boolean);
-      const normalized = deduplicateCanonicalArticles(normalizedItems);
-      metrics.validCount = normalizedItems.length;
-      metrics.rejectedCount = Math.max(0, result.articleCount - normalizedItems.length);
-      metrics.duplicateCount = Math.max(0, normalizedItems.length - normalized.length);
-
-      metrics.errorStage = 'persistence';
-      const scored = scoreArticlesRelevance(normalized);
-      const persistence = await persistLatestArticles(scored, { batchSize: 100 });
-      metrics.newCount = persistence.newArticleIds.length;
-      metrics.updatedCount = persistence.modified;
-      metrics.metadataUpdatedCount = persistence.metadataUpdated;
-      metrics.unchangedCount = persistence.unchanged;
-      if (persistence.intelligenceArticleIds.length) {
-        scheduleIntelligence(persistence.intelligenceArticleIds);
-      }
-      logger.debug('Publisher collection completed', {
-        source: source.name,
-        status: result.status,
-        fetched: result.articleCount,
-        valid: metrics.validCount,
-        rejected: metrics.rejectedCount,
-        duplicates: metrics.duplicateCount,
-        newArticles: metrics.newCount,
-        updatedArticles: metrics.updatedCount,
-        materiallyChangedArticles: persistence.materiallyChangedArticleIds.length,
-        metadataUpdatedArticles: metrics.metadataUpdatedCount,
-        unchangedArticles: metrics.unchangedCount,
-        durationMs: result.durationMs,
+    const runStartedAt = new Date();
+    const runStarted = Date.now();
+    const metrics = {
+      validCount: 0,
+      rejectedCount: 0,
+      duplicateCount: 0,
+      newCount: 0,
+      updatedCount: 0,
+      metadataUpdatedCount: 0,
+      unchangedCount: 0,
+      errorStage: 'collection',
+    };
+    let result;
+    let healthResult;
+  
+    try {
+      const config = loadRuntimeConfig();
+      result = await executeSource(source, {
+        timeoutMs: config.collectionTimeoutMs,
+        retryAttempts: config.collectionRetryAttempts,
+        retryDelayMs: config.collectionRetryDelayMs,
       });
-    } else {
-      logger.warn('Publisher collection failed', {
+      healthResult = result;
+      metrics.parsedCount = result.articleCount;
+  
+      if (result.status === 'succeeded') {
+        metrics.errorStage = 'normalization';
+        const normalizedItems = result.articles
+          .map((article) => normalizeArticle(article, result.source))
+          .filter(Boolean);
+        const normalized = deduplicateCanonicalArticles(normalizedItems);
+        metrics.validCount = normalizedItems.length;
+        metrics.rejectedCount = Math.max(0, result.articleCount - normalizedItems.length);
+        metrics.duplicateCount = Math.max(0, normalizedItems.length - normalized.length);
+  
+        metrics.errorStage = 'persistence';
+        const scored = scoreArticlesRelevance(normalized);
+        const persistence = await persistLatestArticles(scored, { batchSize: 100 });
+        metrics.newCount = persistence.newArticleIds.length;
+        metrics.updatedCount = persistence.modified;
+        metrics.metadataUpdatedCount = persistence.metadataUpdated;
+        metrics.unchangedCount = persistence.unchanged;
+        if (persistence.intelligenceArticleIds.length) {
+          scheduleIntelligence(persistence.intelligenceArticleIds);
+        }
+        logger.debug('Publisher collection completed', {
+          source: source.name,
+          status: result.status,
+          fetched: result.articleCount,
+          valid: metrics.validCount,
+          rejected: metrics.rejectedCount,
+          duplicates: metrics.duplicateCount,
+          newArticles: metrics.newCount,
+          updatedArticles: metrics.updatedCount,
+          materiallyChangedArticles: persistence.materiallyChangedArticleIds.length,
+          metadataUpdatedArticles: metrics.metadataUpdatedCount,
+          unchangedArticles: metrics.unchangedCount,
+          durationMs: result.durationMs,
+        });
+      } else {
+        logger.warn('Publisher collection failed', {
+          source: source.name,
+          code: result.error?.code,
+          error: result.error?.message,
+          durationMs: result.durationMs,
+        });
+      }
+    } catch (error) {
+      metrics.processingError = {
+        code: error.code || 'SOURCE_PROCESSING_FAILED',
+        message: error.message || 'Source processing failed',
+      };
+      logger.error('Publisher collection or processing failed', {
         source: source.name,
-        code: result.error?.code,
-        error: result.error?.message,
-        durationMs: result.durationMs,
+        stage: metrics.errorStage,
+        error,
+      });
+      if (!result) {
+        result = {
+          sourceId: source.id,
+          sourceName: source.name,
+          domain_url: source.domain_url,
+          source_category: source.source_category,
+          status: 'failed',
+          attempts: 1,
+          startedAt: runStartedAt,
+          completedAt: new Date(),
+          durationMs: Date.now() - runStarted,
+          articleCount: 0,
+          error: metrics.processingError,
+        };
+        healthResult = result;
+      }
+    }
+  
+    if (healthResult) {
+      await persistSourceHealth(source, healthResult, metrics.newCount).catch((error) => {
+        logger.error('Publisher health update failed', { source: source.name, error });
       });
     }
-  } catch (error) {
-    metrics.processingError = {
-      code: error.code || 'SOURCE_PROCESSING_FAILED',
-      message: error.message || 'Source processing failed',
-    };
-    logger.error('Publisher collection or processing failed', {
-      source: source.name,
-      stage: metrics.errorStage,
-      error,
-    });
-    if (!result) {
-      result = {
-        sourceId: source.id,
-        sourceName: source.name,
-        domain_url: source.domain_url,
-        source_category: source.source_category,
-        status: 'failed',
-        attempts: 1,
-        startedAt: runStartedAt,
+    if (result) {
+      const logResult = {
+        ...result,
         completedAt: new Date(),
         durationMs: Date.now() - runStarted,
-        articleCount: 0,
-        error: metrics.processingError,
       };
-      healthResult = result;
+      await persistSourceRunLog(source, logResult, metrics).catch((error) => {
+        logger.error('Publisher collection run log persistence failed', { source: source.name, error });
+      });
     }
-  }
-
-  if (healthResult) {
-    await persistSourceHealth(source, healthResult, metrics.newCount).catch((error) => {
-      logger.error('Publisher health update failed', { source: source.name, error });
-    });
-  }
-  if (result) {
-    const logResult = {
-      ...result,
-      completedAt: new Date(),
-      durationMs: Date.now() - runStarted,
-    };
-    await persistSourceRunLog(source, logResult, metrics).catch((error) => {
-      logger.error('Publisher collection run log persistence failed', { source: source.name, error });
-    });
-  }
-
+  
   } finally {
     activePolls -= 1;
     inFlightSources.delete(source.id);
