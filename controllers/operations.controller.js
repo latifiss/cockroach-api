@@ -5,6 +5,7 @@ const { resolveSourceName } = require('../services/collection/sourceRegistry');
 const { sourceRegistry } = require('../services/collection');
 const SourceRunLog = require('../models/sourceRunLog.model');
 const { parsePagination } = require('../services/api/query');
+const { getDistributedSourcePollingStatus } = require('../services/collection/sourcePollingService');
 
 const PIPELINE_LEASE_ID = 'news-intelligence-pipeline';
 const PIPELINE_STALE_AFTER_MS = Math.max(60 * 1000, Number.parseInt(process.env.PIPELINE_STALE_AFTER_MS, 10) || 10 * 60 * 1000);
@@ -85,9 +86,10 @@ function serializePipelineRun(run, now) {
 async function getPipelineHealth(req, res) {
   try {
     const now = new Date();
-    const [runs, lease] = await Promise.all([
+    const [runs, lease, sourcePolling] = await Promise.all([
       CollectionRun.find().sort({ started_at: -1 }).limit(10).lean(),
       SchedulerLease.findById(PIPELINE_LEASE_ID).select('lease_until acquired_at').lean(),
+      getDistributedSourcePollingStatus(),
     ]);
     const latestRun = runs[0] || null;
     const status = getPipelineStatus(latestRun, now);
@@ -98,6 +100,18 @@ async function getPipelineHealth(req, res) {
       stale_after_ms: PIPELINE_STALE_AFTER_MS,
       last_run: latestRun ? serializePipelineRun(latestRun, now) : null,
       scheduler_lease: serializeLease(lease, now),
+      source_polling: {
+        lease_active: sourcePolling.leaseActive,
+        source_count: sourcePolling.sourceCount,
+        active_polls: sourcePolling.activePolls,
+        queued_sources: sourcePolling.queuedSources,
+        pending_intelligence_articles: sourcePolling.pendingIntelligenceArticles,
+        intelligence_stage: sourcePolling.intelligenceStage,
+        last_batch_started_at: sourcePolling.lastBatchStartedAt,
+        last_batch_completed_at: sourcePolling.lastBatchCompletedAt,
+        last_batch_failed_at: sourcePolling.lastBatchFailedAt,
+        last_batch_error: sourcePolling.lastBatchError,
+      },
       recent_runs: runs.map((run) => serializePipelineRun(run, now)),
     });
   } catch (error) {
@@ -108,10 +122,11 @@ async function getPipelineHealth(req, res) {
 async function getHealthSummary(req, res) {
   try {
     const now = new Date();
-    const [sourceRecords, latestRun, lease] = await Promise.all([
+    const [sourceRecords, latestRun, lease, sourcePolling] = await Promise.all([
       SourceHealth.find().lean(),
       CollectionRun.findOne().sort({ started_at: -1 }).lean(),
       SchedulerLease.findById(PIPELINE_LEASE_ID).select('lease_until acquired_at').lean(),
+      getDistributedSourcePollingStatus(),
     ]);
 
     const sourceCounts = { healthy: 0, degraded: 0, failing: 0, unknown: 0 };
@@ -126,10 +141,18 @@ async function getHealthSummary(req, res) {
 
     const pipelineStatus = getPipelineStatus(latestRun, now);
     const schedulerLease = serializeLease(lease, now);
+    const sourcePollingStatus = !sourcePolling.leaseActive
+      ? 'unknown'
+      : sourcePolling.intelligenceStage === 'error'
+        ? 'failing'
+        : sourcePolling.intelligenceStage && sourcePolling.intelligenceStage !== 'idle'
+          ? 'running'
+          : 'healthy';
     const hasSourceDegradation = sourceCounts.failing > 0 || sourceCounts.degraded > 0 || sourceCounts.unknown > 0;
-    const status = pipelineStatus === 'failing' || pipelineStatus === 'stalled'
+    const effectivePipelineStatus = sourcePolling.leaseActive ? sourcePollingStatus : pipelineStatus;
+    const status = effectivePipelineStatus === 'failing' || effectivePipelineStatus === 'stalled'
       ? 'failing'
-      : pipelineStatus === 'healthy' && !hasSourceDegradation
+      : effectivePipelineStatus === 'healthy' && !hasSourceDegradation
         ? 'healthy'
         : 'degraded';
 
@@ -144,7 +167,8 @@ async function getHealthSummary(req, res) {
         by_status: sourceCounts,
       },
       pipeline: {
-        status: pipelineStatus,
+        status: effectivePipelineStatus,
+        recorded_pipeline_status: pipelineStatus,
         last_run_at: pipelineRun?.pipeline_started_at || null,
         last_completed_at: pipelineRun?.pipeline_completed_at || null,
         last_run_status: latestRun?.status || null,
@@ -156,6 +180,18 @@ async function getHealthSummary(req, res) {
         duration_ms: latestRun?.pipeline_duration_ms ?? null,
       },
       scheduler: schedulerLease,
+      source_polling: {
+        lease_active: sourcePolling.leaseActive,
+        source_count: sourcePolling.sourceCount,
+        active_polls: sourcePolling.activePolls,
+        queued_sources: sourcePolling.queuedSources,
+        pending_intelligence_articles: sourcePolling.pendingIntelligenceArticles,
+        intelligence_stage: sourcePolling.intelligenceStage,
+        last_batch_started_at: sourcePolling.lastBatchStartedAt,
+        last_batch_completed_at: sourcePolling.lastBatchCompletedAt,
+        last_batch_failed_at: sourcePolling.lastBatchFailedAt,
+        last_batch_error: sourcePolling.lastBatchError,
+      },
     });
   } catch (error) {
     return res.status(500).json({ error: 'Failed to retrieve health summary' });
