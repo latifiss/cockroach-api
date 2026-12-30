@@ -467,6 +467,9 @@ test('checks upstream lease ownership before beginning cluster persistence', asy
     findOneAndUpdate() {
       return { lean: async () => ({ owner: 'test-owner' }) };
     },
+    async create() {
+      return { owner: 'test-owner' };
+    },
     async updateOne() {
       return { matchedCount: 1 };
     },
