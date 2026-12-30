@@ -44,8 +44,8 @@ async function listStories(req, res) {
         source_ids: 1,
         createdAt: 1,
         updatedAt: 1,
-      }).sort({ updatedAt: -1, _id: -1 }).skip(pagination.skip).limit(pagination.limit).lean(),
-      News.countDocuments(built.filter),
+      }).sort({ updatedAt: -1, _id: -1 }).skip(pagination.skip).limit(pagination.limit).maxTimeMS(10000).lean(),
+      News.countDocuments(built.filter).maxTimeMS(10000),
     ]);
     return sendPage(res, req, stories, pagination, total);
   } catch {
@@ -55,9 +55,9 @@ async function listStories(req, res) {
 
 async function findStory(storyId, projection) {
   if (typeof storyId !== 'string' || !storyId.trim() || storyId.length > 200) return null;
-  const byClusterId = await News.findOne({ cluster_id: storyId }, projection || null).lean();
+  const byClusterId = await News.findOne({ cluster_id: storyId }, projection || null).maxTimeMS(10000).lean();
   if (byClusterId) return byClusterId;
-  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId, projection || null).lean();
+  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId, projection || null).maxTimeMS(10000).lean();
   return null;
 }
 
@@ -76,7 +76,7 @@ async function getStory(req, res) {
 async function getStoryArticles(req, res) {
   const pagination = parsePagination(req.query);
   if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
-  const story = await getStoryOrRespond(req, res);
+  const story = await getStoryOrRespond(req, res, { 'articles.article_id': 1, 'articles.title': 1, 'articles.description': 1, 'articles.published_at': 1, 'articles.source_id': 1, 'articles.publisher_id': 1, 'articles.collector_id': 1, 'articles.source_name': 1, 'articles.domain_url': 1, 'articles.source_link': 1, 'articles.canonical_url': 1, 'articles.link': 1, 'articles.image_url': 1, 'articles.categories': 1, 'articles.source_tags': 1 });
   if (!story) return;
   const articles = [...(story.articles || [])].sort((a, b) => {
     const left = new Date(a.published_at || 0).getTime();
@@ -89,7 +89,7 @@ async function getStoryArticles(req, res) {
 async function getStoryTimeline(req, res) {
   const pagination = parsePagination(req.query);
   if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
-  const story = await getStoryOrRespond(req, res);
+  const story = await getStoryOrRespond(req, res, { 'articles.article_id': 1, 'articles.title': 1, 'articles.published_at': 1, 'articles.source_id': 1, 'articles.source_name': 1, 'articles.canonical_url': 1, 'articles.link': 1, 'articles.source_link': 1 });
   if (!story) return;
   const timeline = [...(story.articles || [])]
     .filter((article) => article.published_at)
@@ -108,14 +108,14 @@ async function getStoryTimeline(req, res) {
 async function getStorySources(req, res) {
   const pagination = parsePagination(req.query);
   if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
-  const story = await getStoryOrRespond(req, res);
+  const story = await getStoryOrRespond(req, res, { 'articles.source_id': 1, 'articles.publisher_id': 1, 'articles.source_name': 1, 'articles.domain_url': 1, 'articles.source_link': 1 });
   if (!story) return;
   const sources = new Map();
   for (const article of story.articles || []) {
-    const key = article.source_id || article.source_name;
+    const key = article.source_id || article.publisher_id || article.source_name;
     if (!key || sources.has(key)) continue;
     sources.set(key, {
-      sourceId: article.source_id || null,
+      sourceId: article.source_id || article.publisher_id || null,
       name: article.source_name || null,
       domainUrl: article.domain_url || null,
       sourceUrl: article.source_link || null,
@@ -125,9 +125,9 @@ async function getStorySources(req, res) {
   return sendPage(res, req, values.slice(pagination.skip, pagination.skip + pagination.limit), pagination, values.length);
 }
 
-async function getStoryOrRespond(req, res) {
+async function getStoryOrRespond(req, res, projection) {
   try {
-    const story = await findStory(req.params.storyId);
+    const story = await findStory(req.params.storyId, projection);
     if (!story) sendError(res, 404, 'STORY_NOT_FOUND', 'Story not found.', createRequestId(req));
     return story;
   } catch {
