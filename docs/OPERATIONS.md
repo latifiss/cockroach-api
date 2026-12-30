@@ -18,7 +18,7 @@ The application validates these environment variables at startup:
 | INTELLIGENCE_DEBOUNCE_MS | 10000 | Delay for batching newly persisted article IDs before story processing |
 | INTELLIGENCE_LOOKBACK_HOURS | 6 | Recent article lookback used by incremental story processing |
 | INTELLIGENCE_ARTICLE_LIMIT | 1000 | Maximum article candidates loaded per intelligence batch |
-| SOURCE_RUN_LOG_RETENTION_DAYS | 30 | Detailed per-source run log retention |
+| SOURCE_RUN_LOG_RETENTION_DAYS | 3 | Detailed per-source run log retention |
 | OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
 | SOURCE_RUN_LOG_RETENTION_DAYS | 30 | Retention period for detailed per-source collection attempts |
 
@@ -47,7 +47,7 @@ Publisher collection retries transient network failures, request timeouts, HTTP 
 
 ## Per-source collection history
 
-The active source-polling worker writes one structured run record per source attempt, including elapsed time, attempts/retries, fetched and valid item counts, rejected and duplicate counts, inserted/updated/unchanged article counts, stage, and safe error classification. Detailed records expire after `SOURCE_RUN_LOG_RETENTION_DAYS` (default 30 days); current source-health summaries remain separate and are not TTL-deleted.
+The active source-polling worker writes one structured run record per source attempt, including elapsed time, attempts/retries, fetched and valid item counts, rejected and duplicate counts, inserted/updated/unchanged article counts, stage, and safe error classification. Detailed records expire after `SOURCE_RUN_LOG_RETENTION_DAYS` (default 3 days); current source-health summaries remain separate and are not TTL-deleted.
 
 ## Pipeline behavior
 
