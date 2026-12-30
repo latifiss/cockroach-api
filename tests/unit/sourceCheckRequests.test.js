@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const SourceCheckRequest = require('../../models/sourceCheckRequest.model');
+const SourcePolicy = require('../../models/sourcePolicy.model');
 const { sourceRegistry } = require('../../services/collection');
 const { requestSourceCheck, getSourceCheckRequest } = require('../../controllers/operations.controller');
 
@@ -76,5 +77,19 @@ test('source check status is returned by request ID', async () => {
     assert.equal(res.body.data.result_status, 'succeeded');
   } finally {
     SourceCheckRequest.findOne = originalFindOne;
+  }
+});
+
+
+test('source check request cannot bypass a blocked publisher policy', async () => {
+  const originalFindOne = SourcePolicy.findOne;
+  SourcePolicy.findOne = () => ({ select() { return this; }, lean: async () => ({ permission_status: 'blocked' }) });
+  try {
+    const res = createResponse();
+    await requestSourceCheck({ params: { sourceId: sourceRegistry[0].id } }, res);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.error, /blocked by its publisher permission policy/);
+  } finally {
+    SourcePolicy.findOne = originalFindOne;
   }
 });
