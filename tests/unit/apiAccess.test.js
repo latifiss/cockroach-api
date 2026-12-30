@@ -17,7 +17,7 @@ function createResponse() {
   };
 }
 
-function createUsageModel(limitCount = Infinity) {
+function createUsageModel(forcedCount = null) {
   const counts = new Map();
   return {
     counts,
@@ -27,7 +27,7 @@ function createUsageModel(limitCount = Infinity) {
         lean: async () => {
           const count = (counts.get(key) || 0) + 1;
           counts.set(key, count);
-          return { count: Math.min(count, limitCount + 1) };
+          return { count: forcedCount ?? count };
         },
       };
     },
@@ -107,7 +107,7 @@ test('API key access returns 429 and Retry-After when a quota is exceeded', asyn
   };
   const middleware = createApiAccessMiddleware({
     clientModel: { findOne: () => ({ lean: async () => client }) },
-    usageModel: createUsageModel(1),
+    usageModel: createUsageModel(2),
     authRequired: true,
   });
   const res = createResponse();
