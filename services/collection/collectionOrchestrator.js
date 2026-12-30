@@ -32,7 +32,7 @@ function getHttpStatus(error) {
 
 function isRetryableSourceError(error) {
   const status = getHttpStatus(error);
-  if (status) return status === 429 || status >= 500;
+  if (status) return status === 408 || status === 425 || status === 429 || status >= 500;
   return RETRYABLE_NETWORK_CODES.has(String(error?.code || '').toUpperCase());
 }
 
