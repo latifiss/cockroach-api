@@ -15,6 +15,7 @@ router.get('/news/latest', news.getLatestNews);
 router.get('/news/search', news.searchNews);
 router.get('/news/category/:category', news.getCategoryNews);
 router.get('/news/source/:sourceId', news.getSourceNews);
+router.get('/news/:articleId/related', news.getRelatedArticles);
 router.get('/news/:articleId', news.getArticle);
 
 router.get('/stories', stories.listStories);
