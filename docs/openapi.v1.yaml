@@ -8,12 +8,14 @@ servers:
 paths:
   /version:
     get:
+      security: []
       summary: API version
       responses:
         '200':
           description: Service and API version
   /health:
     get:
+      security: []
       summary: Minimal public service health
       responses:
         '200':
