@@ -18,16 +18,23 @@ function isBlockedAddress(address) {
   if (family === 4) {
     const octets = address.split('.').map(Number);
     const [a, b] = octets;
+    const third = octets[2];
     return a === 0 || a === 10 || a === 127 || a >= 224
       || (a === 100 && b >= 64 && b <= 127)
       || (a === 169 && b === 254)
       || (a === 172 && b >= 16 && b <= 31)
       || (a === 192 && (b === 0 || b === 168))
-      || (a === 198 && (b === 18 || b === 19));
+      || (a === 198 && (b === 18 || b === 19 || (b === 51 && third === 100)))
+      || (a === 203 && b === 0 && third === 113);
   }
   if (family === 6) {
     const normalized = address.toLowerCase();
+    if (normalized.startsWith('::ffff:')) {
+      const mapped = normalized.slice(7);
+      if (net.isIP(mapped) === 4) return isBlockedAddress(mapped);
+    }
     return normalized === '::' || normalized === '::1'
+      || normalized.startsWith('2001:db8:')
       || normalized.startsWith('fc') || normalized.startsWith('fd')
       || normalized.startsWith('fe8') || normalized.startsWith('fe9')
       || normalized.startsWith('fea') || normalized.startsWith('feb')
@@ -170,7 +177,6 @@ async function parseRssUrl(parser, url, options = {}) {
   return parser.parseString(response.body.toString('utf8'));
 }
 
-const originalParseURL = Parser.prototype.parseURL;
 if (!Parser.prototype.__theNewsApiSafeTransport) {
   Parser.prototype.parseURL = function parseURL(url) {
     return parseRssUrl(this, url);
@@ -185,5 +191,4 @@ module.exports = {
   resolvePublicHost,
   isBlockedAddress,
   MAX_RESPONSE_BYTES,
-  originalParseURL,
 };
