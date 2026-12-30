@@ -47,6 +47,25 @@ function attachSourceConfigName(exports, sourceConfig) {
   const tags = [...new Set(configs.flatMap((config) => Array.isArray(config?.tags) ? config.tags : [])
     .filter((tag) => typeof tag === 'string' && tag.trim())
     .map((tag) => tag.trim()))];
+  const rightsFields = {
+    acquisitionMethod: 'acquisition_method',
+    permissionStatus: 'permission_status',
+    licenseName: 'license_name',
+    termsUrl: 'terms_url',
+    attributionRequired: 'attribution_required',
+    redistributionAllowed: 'redistribution_allowed',
+    excerptAllowed: 'excerpt_allowed',
+    fullTextAllowed: 'full_text_allowed',
+    imageReuseAllowed: 'image_reuse_allowed',
+    contentRetentionDays: 'retention_days',
+    permissionReviewedAt: 'reviewed_at',
+  };
+  const rights = {};
+  for (const [property, field] of Object.entries(rightsFields)) {
+    const values = [...new Set(configs.map((config) => config?.[field]).filter((value) => value !== undefined && value !== null))];
+    if (values.length > 1) throw new Error('A source module must use one ' + field + ' value across its SOURCE_CONFIG entries');
+    if (values.length) rights[property] = values[0];
+  }
   const credibilityValues = [...new Set(configs
     .map((config) => config?.credibility)
     .filter((value) => value !== undefined && value !== null))];
@@ -71,6 +90,7 @@ function attachSourceConfigName(exports, sourceConfig) {
     if (origins[0]) exported.sourceOrigin = origins[0];
     exported.sourceTags = tags;
     if (credibilityValues.length) exported.sourceCredibility = credibilityValues[0];
+    for (const [property, value] of Object.entries(rights)) exported[property] = value;
   }
 
   return exports;
