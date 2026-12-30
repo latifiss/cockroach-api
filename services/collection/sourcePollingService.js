@@ -338,7 +338,6 @@ async function collectOneSource(source) {
         retryDelayMs: config.collectionRetryDelayMs,
       });
       healthResult = result;
-      metrics.parsedCount = result.articleCount;
   
       if (result.status === 'succeeded') {
         metrics.errorStage = 'normalization';
