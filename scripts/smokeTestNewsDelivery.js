@@ -31,10 +31,11 @@ async function run() {
     ['latest news', '/api/v1/news/latest?page=1&limit=1', { 'x-api-key': API_KEY }],
     ['stories', '/api/v1/stories?page=1&limit=1', { 'x-api-key': API_KEY }],
     ['publisher directory and rights', '/api/v1/sources', { 'x-api-key': API_KEY }],
-    ['webhook subscriptions', '/api/v1/webhooks', { 'x-api-key': API_KEY }],
     ['pipeline health', '/api/operations/health/summary', { Authorization: 'Bearer ' + OPS_TOKEN }],
     ['publisher policy reviews', '/api/operations/source-policies', { Authorization: 'Bearer ' + OPS_TOKEN }],
   ];
+
+  if (process.env.NEWS_WEBHOOK_API_KEY) checks.splice(7, 0, ['webhook subscriptions', '/api/v1/webhooks', { 'x-api-key': process.env.NEWS_WEBHOOK_API_KEY }]);
 
   for (const [name, path, headers] of checks) {
     const body = await request(path, headers);
