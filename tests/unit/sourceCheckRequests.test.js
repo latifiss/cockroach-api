@@ -22,9 +22,11 @@ function createResponse() {
 
 test('source check request queues one immediate check for a configured source', async () => {
   const originalFindOne = SourceCheckRequest.findOne;
+  const originalPolicyFindOne = SourcePolicy.findOne;
   const originalCreate = SourceCheckRequest.create;
   const source = sourceRegistry[0];
   let created;
+  SourcePolicy.findOne = () => ({ select() { return this; }, lean: async () => null });
   SourceCheckRequest.findOne = () => ({ lean: async () => null });
   SourceCheckRequest.create = async (value) => {
     created = value;
@@ -40,12 +42,15 @@ test('source check request queues one immediate check for a configured source', 
     assert.ok(created.expires_at instanceof Date);
   } finally {
     SourceCheckRequest.findOne = originalFindOne;
+    SourcePolicy.findOne = originalPolicyFindOne;
     SourceCheckRequest.create = originalCreate;
   }
 });
 
 test('source check request prevents duplicate pending checks', async () => {
   const originalFindOne = SourceCheckRequest.findOne;
+  const originalPolicyFindOne = SourcePolicy.findOne;
+  SourcePolicy.findOne = () => ({ select() { return this; }, lean: async () => null });
   SourceCheckRequest.findOne = () => ({
     lean: async () => ({ request_id: 'existing-check', status: 'pending' }),
   });
@@ -56,6 +61,7 @@ test('source check request prevents duplicate pending checks', async () => {
     assert.equal(res.body.request_id, 'existing-check');
   } finally {
     SourceCheckRequest.findOne = originalFindOne;
+    SourcePolicy.findOne = originalPolicyFindOne;
   }
 });
 
