@@ -53,17 +53,19 @@ async function listStories(req, res) {
   }
 }
 
-async function findStory(storyId) {
+async function findStory(storyId, projection) {
   if (typeof storyId !== 'string' || !storyId.trim() || storyId.length > 200) return null;
-  const byClusterId = await News.findOne({ cluster_id: storyId }).lean();
+  const byClusterId = await News.findOne({ cluster_id: storyId }, projection || null).lean();
   if (byClusterId) return byClusterId;
-  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId).lean();
+  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId, projection || null).lean();
   return null;
 }
 
 async function getStory(req, res) {
   try {
-    const story = await findStory(req.params.storyId);
+    const story = await findStory(req.params.storyId, {
+      cluster_id: 1, representative_title: 1, size: 1, average_relevance: 1, source_ids: 1, createdAt: 1, updatedAt: 1,
+    });
     if (!story) return sendError(res, 404, 'STORY_NOT_FOUND', 'Story not found.', createRequestId(req));
     return res.json({ data: story, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
   } catch {
@@ -72,6 +74,8 @@ async function getStory(req, res) {
 }
 
 async function getStoryArticles(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
   const story = await getStoryOrRespond(req, res);
   if (!story) return;
   const articles = [...(story.articles || [])].sort((a, b) => {
@@ -79,27 +83,31 @@ async function getStoryArticles(req, res) {
     const right = new Date(b.published_at || 0).getTime();
     return right - left;
   });
-  return res.json({ data: articles, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: articles.length } });
+  return sendPage(res, req, articles.slice(pagination.skip, pagination.skip + pagination.limit), pagination, articles.length);
 }
 
 async function getStoryTimeline(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
   const story = await getStoryOrRespond(req, res);
   if (!story) return;
   const timeline = [...(story.articles || [])]
     .filter((article) => article.published_at)
     .map((article) => ({
-      occurredAt: article.published_at,
+      publishedAt: article.published_at,
       title: article.title,
       sourceId: article.source_id,
       sourceName: article.source_name,
       articleId: article.article_id,
       url: article.canonical_url || article.link || article.source_link,
     }))
-    .sort((a, b) => new Date(a.occurredAt) - new Date(b.occurredAt));
-  return res.json({ data: timeline, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: timeline.length } });
+    .sort((a, b) => new Date(a.publishedAt) - new Date(b.publishedAt));
+  return sendPage(res, req, timeline.slice(pagination.skip, pagination.skip + pagination.limit), pagination, timeline.length);
 }
 
 async function getStorySources(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
   const story = await getStoryOrRespond(req, res);
   if (!story) return;
   const sources = new Map();
@@ -113,7 +121,8 @@ async function getStorySources(req, res) {
       sourceUrl: article.source_link || null,
     });
   }
-  return res.json({ data: [...sources.values()], meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: sources.size } });
+  const values = [...sources.values()];
+  return sendPage(res, req, values.slice(pagination.skip, pagination.skip + pagination.limit), pagination, values.length);
 }
 
 async function getStoryOrRespond(req, res) {
