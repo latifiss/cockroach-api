@@ -10,7 +10,8 @@
     "diagnose:integrity": "node scripts/diagnoseNewsIntegrity.js",
     "repair:cluster-membership": "node scripts/repairNewsClusterMembership.js",
     "test:transactions": "node scripts/testNewsPersistenceTransactions.js",
-    "smoke:delivery": "node scripts/smokeTestNewsDelivery.js"
+    "smoke:delivery": "node scripts/smokeTestNewsDelivery.js",
+    "record:publisher-permissions": "node scripts/recordConfirmedPublisherPermissions.js"
   },
   "keywords": [],
   "author": "",
