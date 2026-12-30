@@ -50,6 +50,7 @@ const NewsSchema = new mongoose.Schema(
 );
 
 NewsSchema.index({ average_relevance: -1, updatedAt: -1 });
+NewsSchema.index({ source_ids: 1, updatedAt: -1 }, { name: 'news_source_updated_idx' });
 NewsSchema.index({ representative_title: 'text' }, { name: 'news_cluster_anchor_text' });
 NewsSchema.index({ 'articles.source_tags': 1, updatedAt: -1 }, { background: false });
 
