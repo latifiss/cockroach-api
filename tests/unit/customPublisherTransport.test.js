@@ -114,3 +114,22 @@ test('custom Axios publisher requests reject private destinations before network
   );
   assert.equal(requested, false);
 });
+
+
+test('custom Axios instances receive the same publisher transport controls', async () => {
+  const cache = createCache();
+  let captured;
+  const client = axios.create({ headers: { 'X-Publisher-Client': 'custom-adapter' } });
+  const result = await client.get('https://publisher.example/instance.html', {
+    __publisherTransportOptions: { cacheModel: cache, resolveHost },
+    adapter: async (config) => {
+      captured = config;
+      return response(config, 200, '<html/>', { 'content-type': 'text/html' });
+    },
+  });
+  assert.equal(result.data, '<html/>');
+  assert.equal(captured.proxy, false);
+  assert.equal(captured.maxRedirects, 0);
+  assert.equal(captured.headers['X-Publisher-Client'], 'custom-adapter');
+  assert.equal(cache.value.body.toString(), '<html/>');
+});
