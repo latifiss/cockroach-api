@@ -22,6 +22,7 @@ const {
 } = require('../articles/latestIntelligenceQueries');
 const { createIntelligenceArticleQueue } = require('./intelligenceArticleQueue');
 const { getSourceDomain, acquireDomainSlot, releaseDomainSlot } = require('./domainConcurrency');
+const { deliverOneWebhook, enqueueWebhookEvent } = require('../webhooks/webhookService');
 
 const logger = createLogger();
 const POLL_INTERVAL_MS = Math.max(30000, Number.parseInt(process.env.SOURCE_POLL_INTERVAL_MS, 10) || 5 * 60 * 1000);
@@ -49,6 +50,8 @@ let recoveryPageLoading = false;
 let sourcePollingLeaseTimer = null;
 let sourceCheckTimer = null;
 let sourceCheckProcessing = false;
+let webhookDeliveryTimer = null;
+let webhookDeliveryProcessing = false;
 let lastStaleSourceCheckAt = 0;
 let metricsPublishTimer = null;
 let intelligenceStage = 'idle';
@@ -244,6 +247,13 @@ async function processIntelligenceQueueInternal() {
     candidateQueryConcurrency: loadRuntimeConfig().clusterCandidateConcurrency,
     assertLease: assertSourcePollingLease,
   });
+  if ((persistence.inserted || 0) + (persistence.updated || 0) > 0) {
+    await enqueueWebhookEvent('story.updated', {
+      clusterCount: persistence.attempted || 0,
+      articleCount: articles.length,
+      processedAt: new Date().toISOString(),
+    }).catch((error) => logger.error('Story update webhook event enqueue failed', { error }));
+  }
   logger.debug('Cluster persistence finished', {
     attempted: persistence.attempted,
     inserted: persistence.inserted,
@@ -549,6 +559,23 @@ async function processManualSourceChecks() {
 }
 
 
+async function processWebhookDeliveryQueue() {
+  if (!started || stopped || sourcePollingLeaseLost || webhookDeliveryProcessing) return;
+  webhookDeliveryProcessing = true;
+  try {
+    await assertSourcePollingLease();
+    const result = await deliverOneWebhook({ assertLease: assertSourcePollingLease });
+    if (result.processed) {
+      logger.debug('Webhook delivery processed', { status: result.status });
+    }
+  } catch (error) {
+    logger.error('Webhook delivery queue processing failed', { code: error.code || 'WEBHOOK_QUEUE_FAILED' });
+  } finally {
+    webhookDeliveryProcessing = false;
+  }
+}
+
+
 
 async function queueRecentArticlesForIntelligence() {
   if (stopped || recoveryComplete || recoveryPageLoading) return;
@@ -652,6 +679,8 @@ function stopSchedulingAfterLeaseLoss(message, error) {
   sourcePollingLeaseTimer = null;
   if (sourceCheckTimer) clearInterval(sourceCheckTimer);
   sourceCheckTimer = null;
+  if (webhookDeliveryTimer) clearInterval(webhookDeliveryTimer);
+  webhookDeliveryTimer = null;
   if (error) {
     logger.error(message, { error });
   } else {
@@ -705,6 +734,10 @@ async function startSourcePolling() {
     processManualSourceChecks();
   }, 2000);
   sourceCheckTimer.unref();
+  webhookDeliveryTimer = setInterval(() => {
+    processWebhookDeliveryQueue();
+  }, 2000);
+  webhookDeliveryTimer.unref();
   for (const source of sourceRegistry) {
     enqueueSourcePoll(source);
     const timer = setInterval(() => {
@@ -727,6 +760,8 @@ async function stopSourcePolling() {
   sourcePollingLeaseTimer = null;
   if (sourceCheckTimer) clearInterval(sourceCheckTimer);
   sourceCheckTimer = null;
+  if (webhookDeliveryTimer) clearInterval(webhookDeliveryTimer);
+  webhookDeliveryTimer = null;
   for (const timer of sourcePollingTimers.values()) clearInterval(timer);
   sourcePollingTimers.clear();
   sourcePollQueue.length = 0;
@@ -735,7 +770,7 @@ async function stopSourcePolling() {
   if (recoveryRetryTimer) clearTimeout(recoveryRetryTimer);
   recoveryRetryTimer = null;
   await intelligenceQueue;
-  while (activePolls > 0 || sourceCheckProcessing) await wait(100);
+  while (activePolls > 0 || sourceCheckProcessing || webhookDeliveryProcessing) await wait(100);
   await SchedulerLease.updateOne(
     { _id: SOURCE_POLLING_LEASE_ID, owner: sourcePollingOwner },
     { $set: { lease_until: new Date() } }
