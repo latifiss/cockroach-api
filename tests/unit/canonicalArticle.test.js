@@ -2,11 +2,28 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { canonicalizeUrl, normalizeArticle, deduplicateCanonicalArticles } = require('../../services/articles/canonicalArticle');
 
-test('canonicalizes publisher URLs and removes tracking parameters', () => {
+test('canonicalizes publisher URLs and removes tracking parameters without changing their scheme', () => {
   assert.equal(
     canonicalizeUrl('http://www.Example.com/story/?utm_source=feed&id=2#section'),
-    'https://example.com/story?id=2'
+    'http://example.com/story?id=2'
   );
+});
+
+test('keeps HTTP and HTTPS publisher URLs equivalent for article identity', () => {
+  const httpArticle = normalizeArticle({
+    title: 'A major story',
+    link: 'http://www.example.com/story?utm_source=feed',
+  });
+  const httpsArticle = normalizeArticle({
+    title: 'A major story',
+    link: 'https://example.com/story',
+  });
+
+  assert.equal(httpArticle.article_id, httpsArticle.article_id);
+  assert.equal(httpArticle.identity_key, httpsArticle.identity_key);
+  assert.equal(httpArticle.canonical_url, 'http://example.com/story');
+  assert.equal(httpArticle.link, 'http://example.com/story');
+  assert.equal(httpsArticle.canonical_url, 'https://example.com/story');
 });
 
 test('normalizes article records into a stable canonical contract', () => {
