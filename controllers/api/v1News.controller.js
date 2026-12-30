@@ -1,0 +1,100 @@
+const Latest = require('../../models/latest.model');
+const {
+  parsePagination,
+  parseDateRange,
+  escapeRegex,
+  createRequestId,
+  sendError,
+  sendPage,
+} = require('../../services/api/query');
+
+function buildArticleFilter(query, extra = {}) {
+  const filter = { ...extra };
+  const dateRange = parseDateRange(query);
+  if (dateRange.error) return dateRange;
+  if (dateRange.from || dateRange.to) {
+    filter.published_at = {};
+    if (dateRange.from) filter.published_at.$gte = dateRange.from;
+    if (dateRange.to) filter.published_at.$lte = dateRange.to;
+  }
+  if (query.source) filter.source_id = String(query.source).trim();
+  if (query.category) {
+    const category = String(query.category).trim();
+    filter.$or = [
+      { categories: category },
+      { source_tags: category },
+      { source_category: category },
+    ];
+  }
+  if (query.q) {
+    const search = String(query.q).trim();
+    if (search.length < 2 || search.length > 200) {
+      return { error: { code: 'INVALID_QUERY', message: 'q must contain between 2 and 200 characters.' } };
+    }
+    const expression = new RegExp(escapeRegex(search), 'i');
+    filter.$and = [...(filter.$and || []), { $or: [
+      { title: expression },
+      { description: expression },
+      { meta_description: expression },
+      { source_name: expression },
+    ] }];
+  }
+  return { filter };
+}
+
+async function listArticles(req, res, extra = {}) {
+  const pagination = parsePagination(req.query);
+  const requestId = createRequestId(req);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, requestId);
+  const built = buildArticleFilter(req.query, extra);
+  if (built.error) return sendError(res, 400, built.error.code, built.error.message, requestId);
+  try {
+    const [articles, total] = await Promise.all([
+      Latest.find(built.filter).sort({ published_at: -1, first_seen_at: -1, _id: -1 })
+        .skip(pagination.skip).limit(pagination.limit).lean(),
+      Latest.countDocuments(built.filter),
+    ]);
+    return sendPage(res, req, articles, pagination, total);
+  } catch {
+    return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve news at this time.', requestId);
+  }
+}
+
+async function getLatestNews(req, res) {
+  return listArticles(req, res);
+}
+
+async function searchNews(req, res) {
+  if (!req.query.q) {
+    return sendError(res, 400, 'MISSING_QUERY', 'q is required.', createRequestId(req));
+  }
+  return listArticles(req, res);
+}
+
+async function getCategoryNews(req, res) {
+  return listArticles(req, res, { $or: [
+    { categories: req.params.category },
+    { source_tags: req.params.category },
+    { source_category: req.params.category },
+  ] });
+}
+
+async function getSourceNews(req, res) {
+  return listArticles(req, res, { source_id: req.params.sourceId });
+}
+
+async function getArticle(req, res) {
+  const articleId = String(req.params.articleId || '').trim();
+  if (!articleId || articleId.length > 200) {
+    return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', createRequestId(req));
+  }
+  try {
+    const article = await Latest.findOne({ article_id: articleId }).lean();
+    if (!article) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', createRequestId(req));
+    return res.json({ data: article, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
+  } catch {
+    return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve the article at this time.', createRequestId(req));
+  }
+}
+
+module.exports = { listArticles, getLatestNews, searchNews, getCategoryNews, getSourceNews, getArticle, buildArticleFilter };
