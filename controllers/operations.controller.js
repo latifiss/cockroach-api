@@ -114,6 +114,8 @@ async function getPipelineHealth(req, res) {
         lease_active: sourcePolling.leaseActive,
         source_count: sourcePolling.sourceCount,
         active_polls: sourcePolling.activePolls,
+        source_domain_concurrency: sourcePolling.sourceDomainConcurrency,
+        active_domains: sourcePolling.activeDomains,
         queued_sources: sourcePolling.queuedSources,
         pending_intelligence_articles: sourcePolling.pendingIntelligenceArticles,
         intelligence_stage: sourcePolling.intelligenceStage,
