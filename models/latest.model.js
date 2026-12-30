@@ -26,7 +26,7 @@ const latestSchema = new Schema(
     link: { type: String, default: '' },
     canonical_url: { type: String, default: '' },
     first_seen_at: { type: Date, default: Date.now },
-    published_at: { type: Date, required: true },
+    published_at: { type: Date, default: null },
     source_origin: { type: String, default: 'Ghana' },
     source_id: { type: String, required: true, default: 'Ghweb1234567899' },
     publisher_id: { type: String, default: '' },
