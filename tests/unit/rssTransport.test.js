@@ -85,7 +85,7 @@ test('publisher redirects are validated and capped', async () => {
     requestFeed('https://publisher.example/feed.xml', {
       cacheModel: cache,
       httpClient,
-      resolveHost: async () => ({ address: '93.184.216.34', family: 4 }),
+      resolveHost: async (hostname) => ({ address: hostname === '127.0.0.1' ? '127.0.0.1' : '93.184.216.34', family: 4 }),
     }),
     { code: 'SSRF_BLOCKED' }
   );
