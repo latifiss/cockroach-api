@@ -41,6 +41,10 @@ const latestSchema = new Schema(
 
 latestSchema.index({ article_id: 1 }, { name: 'latest_article_id_idx' });
 latestSchema.index({ published_at: -1 }, { name: 'latest_published_at_idx' });
+latestSchema.index({ source_id: 1, published_at: -1, first_seen_at: -1 }, { name: 'latest_source_published_idx' });
+latestSchema.index({ categories: 1, published_at: -1 }, { name: 'latest_category_published_idx' });
+latestSchema.index({ source_tags: 1, published_at: -1 }, { name: 'latest_source_tag_published_idx' });
+latestSchema.index({ source_category: 1, published_at: -1 }, { name: 'latest_source_category_published_idx' });
 latestSchema.index(
   { first_seen_at: -1, published_at: -1 },
   { name: 'latest_first_seen_published_at_idx' }
