@@ -40,7 +40,6 @@ async function listStories(req, res) {
         cluster_id: 1,
         representative_title: 1,
         size: 1,
-        average_relevance: 1,
         source_ids: 1,
         createdAt: 1,
         updatedAt: 1,
@@ -64,7 +63,7 @@ async function findStory(storyId, projection) {
 async function getStory(req, res) {
   try {
     const story = await findStory(req.params.storyId, {
-      cluster_id: 1, representative_title: 1, size: 1, average_relevance: 1, source_ids: 1, createdAt: 1, updatedAt: 1,
+      cluster_id: 1, representative_title: 1, size: 1, source_ids: 1, createdAt: 1, updatedAt: 1,
     });
     if (!story) return sendError(res, 404, 'STORY_NOT_FOUND', 'Story not found.', createRequestId(req));
     return res.json({ data: story, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
