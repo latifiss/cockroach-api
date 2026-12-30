@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { executeSource, normalizeSourceError, isRetryableSourceError } = require('../../services/collection/collectionOrchestrator');
+const { executeSource, normalizeSourceError, isRetryableSourceError, sanitizeErrorMessage } = require('../../services/collection/collectionOrchestrator');
 
 const options = { timeoutMs: 100, retryAttempts: 0, retryDelayMs: 1 };
 
@@ -85,4 +85,13 @@ test('retry policy distinguishes transient and permanent HTTP failures', () => {
   assert.equal(isRetryableSourceError({ code: 'HTTP_403' }), false);
   assert.equal(isRetryableSourceError({ code: 'HTTP_404' }), false);
   assert.equal(isRetryableSourceError({ code: 'INVALID_XML' }), false);
+});
+
+test('source errors redact credentials and query tokens', () => {
+  const message = sanitizeErrorMessage('Request failed https://user:password@example.test/feed?api_key=private&token=secret Authorization: Bearer hidden');
+  assert.equal(message.includes('password'), false);
+  assert.equal(message.includes('private'), false);
+  assert.equal(message.includes('secret'), false);
+  assert.equal(message.includes('hidden'), false);
+  assert.match(message, /https:\/\/example\.test\/feed/);
 });
