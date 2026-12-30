@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const SOURCE_RUN_LOG_RETENTION_DAYS = Math.max(1, Number.parseInt(process.env.SOURCE_RUN_LOG_RETENTION_DAYS, 10) || 30);
+const SOURCE_RUN_LOG_RETENTION_DAYS = Math.max(1, Number.parseInt(process.env.SOURCE_RUN_LOG_RETENTION_DAYS, 10) || 3);
 
 const sourceRunLogSchema = new mongoose.Schema({
   run_id: { type: String, required: true, unique: true },
