@@ -158,6 +158,7 @@ function scheduleIntelligence(articleIds) {
 
 async function processIntelligenceQueueInternal() {
   if (stopped || pendingArticleIds.size === 0) return;
+  assertSourcePollingLease();
   const queuedIds = pendingArticleIds.take();
   retryArticleIds = queuedIds;
   intelligenceStage = 'loading_articles';
@@ -177,6 +178,7 @@ async function processIntelligenceQueueInternal() {
     logger,
   });
 
+  assertSourcePollingLease();
   const articlesById = new Map();
   for (const article of [...queuedArticles, ...recentArticles]) {
     if (!article?.article_id || !article?.title) continue;
@@ -209,10 +211,12 @@ async function processIntelligenceQueueInternal() {
     return;
   }
 
+  assertSourcePollingLease();
   intelligenceStage = 'clustering';
   logger.debug('News clustering started', { articles: articles.length });
   scheduleMetricsPublish();
   const clusters = await clusterNewsArticles(articles, 0.7);
+  assertSourcePollingLease();
   logger.debug('News clustering completed', { articles: articles.length, clusters: clusters.length });
   intelligenceStage = 'persisting_clusters';
   logger.debug('Incremental news cluster persistence started', { clusters: clusters.length });
@@ -220,6 +224,7 @@ async function processIntelligenceQueueInternal() {
   const persistence = await persistNewsClustersIncremental(News, clusters, {
     logger,
     candidateQueryConcurrency: loadRuntimeConfig().clusterCandidateConcurrency,
+    assertLease: assertSourcePollingLease,
   });
   logger.debug('Cluster persistence finished', {
     attempted: persistence.attempted,
@@ -409,6 +414,16 @@ async function acquireSourcePollingLease() {
 }
 
 let sourcePollingLeaseExpiresAt = null;
+let sourcePollingLeaseLost = false;
+
+function assertSourcePollingLease() {
+  if (sourcePollingLeaseLost || !sourcePollingLeaseExpiresAt || Date.now() >= sourcePollingLeaseExpiresAt.getTime()) {
+    sourcePollingLeaseLost = true;
+    const error = new Error('Source polling stopped because its lease was lost or expired');
+    error.code = 'NEWS_SOURCE_POLLING_LEASE_LOST';
+    throw error;
+  }
+}
 
 async function renewSourcePollingLease() {
   const now = new Date();
@@ -427,6 +442,7 @@ async function renewSourcePollingLease() {
 }
 
 function stopSchedulingAfterLeaseLoss(message, error) {
+  sourcePollingLeaseLost = true;
   stopped = true;
   for (const timer of sourcePollingTimers.values()) clearInterval(timer);
   sourcePollingTimers.clear();
@@ -446,6 +462,7 @@ async function startSourcePolling() {
 
   started = true;
   stopped = false;
+  sourcePollingLeaseLost = false;
   sourcePollingLeaseExpiresAt = new Date(Date.now() + SOURCE_POLLING_LEASE_DURATION_MS);
   sourcePollingLeaseTimer = setInterval(() => {
     renewSourcePollingLease()
