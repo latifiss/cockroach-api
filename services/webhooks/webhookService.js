@@ -94,6 +94,17 @@ async function listSubscriptions(clientId) {
     .sort({ created_at: -1 }).lean();
 }
 
+async function rotateSubscriptionSecret(clientId, subscriptionId) {
+  const secret = 'whsec_' + randomBytes(32).toString('base64url');
+  const encrypted = encryptSecret(secret);
+  const subscription = await WebhookSubscription.findOneAndUpdate(
+    { client_id: clientId, subscription_id: subscriptionId, status: 'active' },
+    { $set: encrypted },
+    { new: true }
+  ).select('-secret_ciphertext -secret_iv -secret_tag').lean();
+  return subscription ? { data: subscription, secret } : null;
+}
+
 async function disableSubscription(clientId, subscriptionId) {
   return WebhookSubscription.findOneAndUpdate(
     { client_id: clientId, subscription_id: subscriptionId, status: 'active' },
@@ -253,6 +264,7 @@ module.exports = {
   createSubscription,
   listSubscriptions,
   disableSubscription,
+  rotateSubscriptionSecret,
   listDeliveries,
   enqueueWebhookEvent,
   deliverOneWebhook,
