@@ -29,6 +29,9 @@
 | OPS_API_TOKEN | — | Bearer token protecting operational endpoints and API client administration |
 | API_AUTH_REQUIRED | true in production | Require an API key for versioned read endpoints |
 | API_IP_RATE_LIMIT_PER_MINUTE | 120 | Distributed per-IP limit for unauthenticated development access |
+| WEBHOOK_ENCRYPTION_KEY | — | Base64-encoded 32-byte AES-256-GCM key for webhook signing-secret encryption |
+| WEBHOOK_DELIVERY_RETENTION_DAYS | 30 | Webhook delivery history retention |
+| WEBHOOK_TIMEOUT_MS | 10000 | Per-attempt webhook destination timeout |
 | SOURCE_MAX_RESPONSE_BYTES | 5242880 | Maximum publisher response body size |
 | SOURCE_HTTP_CACHE_RETENTION_DAYS | 30 | Conditional publisher feed cache retention |
 | SOURCE_HTTP_USER_AGENT | TheNewsAPI/1.0 | Publisher request identity |
@@ -61,6 +64,10 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 | `GET /api/operations/collections/:id` | Source outcomes for a legacy collection run |
 
 Source health statuses are `healthy`, `degraded`, `failing`, and `unknown`. A successful fetch with no new articles is not automatically a failure.
+
+## Webhook delivery
+
+Webhook subscriptions are managed with an API key carrying the `webhooks:manage` scope. The signing secret is returned once and encrypted at rest with AES-256-GCM; configure a base64-encoded 32-byte `WEBHOOK_ENCRYPTION_KEY` and keep it in the deployment secret store. Destinations must be HTTPS, must not contain query strings or fragments, and are checked against DNS/IP-based SSRF restrictions at creation and delivery. Redirects and ambient proxies are disabled. The scheduler lease owner processes the durable outbox. Payloads are HMAC-SHA256 signed with timestamp and event ID headers. Delivery attempts use bounded timeouts, capped exponential retry with Retry-After support, a ten-attempt ceiling and TTL retention. Supported event today: `story.updated`. Delivery history excludes payload bodies and signing secrets.
 
 ## Publisher HTTP acquisition
 
