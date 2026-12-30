@@ -18,6 +18,7 @@ const webhookDeliverySchema = new mongoose.Schema({
   expires_at: { type: Date, required: true },
 }, { timestamps: true, versionKey: false, collection: 'webhook_deliveries' });
 
+webhookDeliverySchema.index({ event_id: 1, subscription_id: 1 }, { unique: true });
 webhookDeliverySchema.index({ status: 1, next_attempt_at: 1 });
 webhookDeliverySchema.index({ expires_at: 1 }, { expireAfterSeconds: 0 });
 
