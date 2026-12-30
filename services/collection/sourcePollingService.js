@@ -388,10 +388,7 @@ async function queueRecentArticlesForIntelligence() {
   });
   if (recent.length) {
     const lastArticle = recent[recent.length - 1];
-    recoveryCursor = {
-      article_id: lastArticle.article_id,
-      _id: lastArticle._id,
-    };
+    recoveryCursor = { _id: lastArticle._id };
   }
   recoveryComplete = recent.length < INTELLIGENCE_ARTICLE_LIMIT;
   logger.info('Startup intelligence recovery page loaded', {
