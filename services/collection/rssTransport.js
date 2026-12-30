@@ -1,4 +1,5 @@
 const axios = require('axios');
+const rawAxios = axios.create();
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
@@ -111,7 +112,7 @@ async function requestFeed(urlValue, options = {}) {
     const lookup = (hostname, lookupOptions, callback) => {
       callback(null, resolved.address, resolved.family);
     };
-    const response = await (options.httpClient || axios).request({
+    const response = await (options.httpClient || rawAxios).request({
       method: 'GET',
       url: url.toString(),
       headers,
@@ -187,6 +188,128 @@ if (!Parser.prototype.__theNewsApiSafeTransport) {
   Object.defineProperty(Parser.prototype, '__theNewsApiSafeTransport', { value: true });
 }
 
+
+function restoreAxiosResponseData(response, responseType) {
+  const body = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data || []);
+  if (responseType === 'arraybuffer' || responseType === 'blob') return body;
+  const text = body.toString('utf8');
+  if (responseType === 'text') return text;
+  const contentType = String(response.headers?.['content-type'] || '').toLowerCase();
+  if (responseType === 'json' || (!responseType && contentType.includes('json'))) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      if (responseType === 'json') throw Object.assign(new Error('Publisher returned invalid JSON'), { code: 'INVALID_SOURCE_RESPONSE' });
+    }
+  }
+  return text;
+}
+
+function installSafeAxiosTransport() {
+  if (axios.__theNewsApiSafeTransport) return;
+  axios.interceptors.request.use(async (config) => {
+    if (config.__skipPublisherTransport || !['http:', 'https:'].includes(new URL(config.url, config.baseURL).protocol)) return config;
+    if (String(config.method || 'get').toLowerCase() !== 'get') return config;
+
+    const responseType = config.responseType;
+    if (responseType === 'stream') {
+      throw Object.assign(new Error('Streaming publisher responses are not supported by the bounded transport'), { code: 'UNBOUNDED_SOURCE_RESPONSE' });
+    }
+    const requestUrl = new URL(axios.getUri(config));
+    const url = validatePublisherUrl(requestUrl.toString());
+    const resolved = await resolvePublicHost(url.hostname);
+    const key = cacheKey(url);
+    const cached = await SourceHttpCache.findOne({ cache_key: key }).lean();
+    const headers = config.headers || {};
+    if (cached?.etag && !headers['If-None-Match'] && !headers['if-none-match']) headers['If-None-Match'] = cached.etag;
+    if (cached?.last_modified && !headers['If-Modified-Since'] && !headers['if-modified-since']) headers['If-Modified-Since'] = cached.last_modified;
+
+    config.url = url.toString();
+    config.baseURL = undefined;
+    config.params = undefined;
+    config.headers = headers;
+    config.headers['User-Agent'] ||= USER_AGENT;
+    config.headers['Accept-Encoding'] ||= 'gzip, deflate, br';
+    config.timeout = Math.min(Number(config.timeout) || REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS);
+    config.maxContentLength = Math.min(Number(config.maxContentLength) || MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES);
+    config.maxBodyLength = Math.min(Number(config.maxBodyLength) || MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES);
+    config.maxRedirects = 0;
+    config.proxy = false;
+    config.responseType = 'arraybuffer';
+    config.validateStatus = (status) => (status >= 200 && status < 400) || status === 304;
+    const lookup = (hostname, lookupOptions, callback) => callback(null, resolved.address, resolved.family);
+    config.httpAgent = new http.Agent({ keepAlive: false, lookup });
+    config.httpsAgent = new https.Agent({ keepAlive: false, lookup });
+    config.__publisherTransport = {
+      key,
+      cached,
+      url: sanitizedUrl(url),
+      responseType,
+      redirectCount: config.__publisherRedirectCount || 0,
+    };
+    return config;
+  });
+
+  axios.interceptors.response.use(async (response) => {
+    const state = response.config.__publisherTransport;
+    if (!state) return response;
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers?.location;
+      if (!location || state.redirectCount >= MAX_REDIRECTS) {
+        throw Object.assign(new Error('Publisher redirect limit exceeded'), { code: 'REDIRECT_LIMIT' });
+      }
+      const nextUrl = validatePublisherUrl(new URL(location, response.config.url).toString());
+      const nextConfig = {
+        ...response.config,
+        url: nextUrl.toString(),
+        __publisherRedirectCount: state.redirectCount + 1,
+      };
+      delete nextConfig.__publisherTransport;
+      return axios.request(nextConfig);
+    }
+
+    let body;
+    if (response.status === 304) {
+      if (!state.cached?.body?.length) {
+        throw Object.assign(new Error('Publisher returned 304 without a cached response body'), { code: 'CACHE_MISS_304' });
+      }
+      body = Buffer.from(state.cached.body);
+      await SourceHttpCache.updateOne({ cache_key: state.key }, { $set: { fetched_at: new Date() } });
+      response.status = 200;
+    } else {
+      body = Buffer.from(response.data || []);
+      if (body.length > MAX_RESPONSE_BYTES) {
+        throw Object.assign(new Error('Publisher response exceeded the configured size limit'), { code: 'RESPONSE_TOO_LARGE' });
+      }
+      const declaredLength = Number(response.headers?.['content-length']);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+        throw Object.assign(new Error('Publisher response exceeded the configured size limit'), { code: 'RESPONSE_TOO_LARGE' });
+      }
+      await SourceHttpCache.updateOne(
+        { cache_key: state.key },
+        {
+          $set: {
+            source_url: state.url,
+            etag: response.headers?.etag || null,
+            last_modified: response.headers?.['last-modified'] || null,
+            body,
+            content_type: response.headers?.['content-type'] || 'application/octet-stream',
+            fetched_at: new Date(),
+            expires_at: new Date(Date.now() + CACHE_RETENTION_DAYS * 86400000),
+          },
+        },
+        { upsert: true }
+      );
+    }
+    response.data = restoreAxiosResponseData({ ...response, data: body }, state.responseType);
+    return response;
+  });
+
+  Object.defineProperty(axios, '__theNewsApiSafeTransport', { value: true });
+}
+
+installSafeAxiosTransport();
+
 module.exports = {
   requestFeed,
   parseRssUrl,
@@ -194,4 +317,5 @@ module.exports = {
   resolvePublicHost,
   isBlockedAddress,
   MAX_RESPONSE_BYTES,
+  installSafeAxiosTransport,
 };
