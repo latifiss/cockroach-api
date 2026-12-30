@@ -465,6 +465,13 @@ async function processManualSourceChecks() {
       { new: true }
     ).lean();
     if (!claimed) return;
+    if (activePolls >= SOURCE_POLL_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
+      await SourceCheckRequest.updateOne(
+        { _id: claimed._id, status: 'running' },
+        { $set: { status: 'pending', started_at: null } }
+      );
+      return;
+    }
 
     try {
       const runLog = await collectOneSource(source);
