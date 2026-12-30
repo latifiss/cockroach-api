@@ -163,10 +163,21 @@ async function getHealthSummary(req, res) {
 }
 
 async function getSourceHealth(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return res.status(400).json({ error: pagination.error });
   try {
     const filter = {};
-    if (req.query.status) filter.status = req.query.status;
-    const sources = await SourceHealth.find(filter).sort({ status: 1, last_attempt_at: -1 }).lean();
+    if (req.query.status) {
+      if (!['healthy', 'degraded', 'failing', 'unknown'].includes(req.query.status)) {
+        return res.status(400).json({ error: 'Invalid source health status' });
+      }
+      filter.status = req.query.status;
+    }
+    const [sources, total] = await Promise.all([
+      SourceHealth.find(filter).sort({ status: 1, last_attempt_at: -1 })
+        .skip(pagination.skip).limit(pagination.limit).lean(),
+      SourceHealth.countDocuments(filter),
+    ]);
     for (const source of sources) {
       source.source_name = resolveSourceName(
         source.source_id,
@@ -176,8 +187,14 @@ async function getSourceHealth(req, res) {
       source.domain_url = configuredSourceDomains.get(source.source_id) || source.domain_url;
       source.source_category = configuredSourceCategories.get(source.source_id) || source.source_category || 'News';
     }
-    return res.json({ total: sources.length, sources });
-  } catch (error) {
+    return res.json({
+      total,
+      page: pagination.page,
+      per_page: pagination.limit,
+      total_pages: Math.ceil(total / pagination.limit),
+      sources,
+    });
+  } catch {
     return res.status(500).json({ error: 'Failed to retrieve source health' });
   }
 }
