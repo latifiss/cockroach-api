@@ -1,0 +1,21 @@
+const router = require('express').Router();
+const news = require('../controllers/api/v1News.controller');
+const stories = require('../controllers/api/v1Stories.controller');
+const sources = require('../controllers/api/v1Sources.controller');
+
+router.get('/news/latest', news.getLatestNews);
+router.get('/news/search', news.searchNews);
+router.get('/news/category/:category', news.getCategoryNews);
+router.get('/news/source/:sourceId', news.getSourceNews);
+router.get('/news/:articleId', news.getArticle);
+
+router.get('/stories', stories.listStories);
+router.get('/stories/:storyId/articles', stories.getStoryArticles);
+router.get('/stories/:storyId/timeline', stories.getStoryTimeline);
+router.get('/stories/:storyId/sources', stories.getStorySources);
+router.get('/stories/:storyId', stories.getStory);
+
+router.get('/sources', sources.listSources);
+router.get('/version', (req, res) => res.json({ data: { apiVersion: 'v1', service: 'thenewsapi' }, meta: { generatedAt: new Date().toISOString() } }));
+
+module.exports = router;
