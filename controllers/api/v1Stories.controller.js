@@ -1,0 +1,124 @@
+const mongoose = require('mongoose');
+const News = require('../../models/news.model');
+const {
+  parsePagination,
+  escapeRegex,
+  createRequestId,
+  sendError,
+  sendPage,
+} = require('../../services/api/query');
+
+function buildStoryFilter(query) {
+  const filter = {};
+  if (query.source) filter.source_ids = String(query.source).trim();
+  if (query.category) filter['articles.source_tags'] = String(query.category).trim();
+  if (query.q) {
+    const search = String(query.q).trim();
+    if (search.length < 2 || search.length > 200) {
+      return { error: { code: 'INVALID_QUERY', message: 'q must contain between 2 and 200 characters.' } };
+    }
+    filter.representative_title = new RegExp(escapeRegex(search), 'i');
+  }
+  return { filter };
+}
+
+async function listStories(req, res) {
+  const pagination = parsePagination(req.query);
+  const requestId = createRequestId(req);
+  if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, requestId);
+  const built = buildStoryFilter(req.query);
+  if (built.error) return sendError(res, 400, built.error.code, built.error.message, requestId);
+  try {
+    const [stories, total] = await Promise.all([
+      News.find(built.filter, {
+        cluster_id: 1,
+        representative_title: 1,
+        size: 1,
+        average_relevance: 1,
+        source_ids: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }).sort({ updatedAt: -1, _id: -1 }).skip(pagination.skip).limit(pagination.limit).lean(),
+      News.countDocuments(built.filter),
+    ]);
+    return sendPage(res, req, stories, pagination, total);
+  } catch {
+    return sendError(res, 500, 'STORY_QUERY_FAILED', 'Unable to retrieve stories at this time.', requestId);
+  }
+}
+
+async function findStory(storyId) {
+  if (typeof storyId !== 'string' || !storyId.trim() || storyId.length > 200) return null;
+  const byClusterId = await News.findOne({ cluster_id: storyId }).lean();
+  if (byClusterId) return byClusterId;
+  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId).lean();
+  return null;
+}
+
+async function getStory(req, res) {
+  try {
+    const story = await findStory(req.params.storyId);
+    if (!story) return sendError(res, 404, 'STORY_NOT_FOUND', 'Story not found.', createRequestId(req));
+    return res.json({ data: story, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
+  } catch {
+    return sendError(res, 500, 'STORY_QUERY_FAILED', 'Unable to retrieve the story at this time.', createRequestId(req));
+  }
+}
+
+async function getStoryArticles(req, res) {
+  const story = await getStoryOrRespond(req, res);
+  if (!story) return;
+  const articles = [...(story.articles || [])].sort((a, b) => {
+    const left = new Date(a.published_at || 0).getTime();
+    const right = new Date(b.published_at || 0).getTime();
+    return right - left;
+  });
+  return res.json({ data: articles, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: articles.length } });
+}
+
+async function getStoryTimeline(req, res) {
+  const story = await getStoryOrRespond(req, res);
+  if (!story) return;
+  const timeline = [...(story.articles || [])]
+    .filter((article) => article.published_at)
+    .map((article) => ({
+      occurredAt: article.published_at,
+      title: article.title,
+      sourceId: article.source_id,
+      sourceName: article.source_name,
+      articleId: article.article_id,
+      url: article.canonical_url || article.link || article.source_link,
+    }))
+    .sort((a, b) => new Date(a.occurredAt) - new Date(b.occurredAt));
+  return res.json({ data: timeline, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: timeline.length } });
+}
+
+async function getStorySources(req, res) {
+  const story = await getStoryOrRespond(req, res);
+  if (!story) return;
+  const sources = new Map();
+  for (const article of story.articles || []) {
+    const key = article.source_id || article.source_name;
+    if (!key || sources.has(key)) continue;
+    sources.set(key, {
+      sourceId: article.source_id || null,
+      name: article.source_name || null,
+      domainUrl: article.domain_url || null,
+      sourceUrl: article.source_link || null,
+    });
+  }
+  return res.json({ data: [...sources.values()], meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString(), total: sources.size } });
+}
+
+async function getStoryOrRespond(req, res) {
+  try {
+    const story = await findStory(req.params.storyId);
+    if (!story) sendError(res, 404, 'STORY_NOT_FOUND', 'Story not found.', createRequestId(req));
+    return story;
+  } catch {
+    sendError(res, 500, 'STORY_QUERY_FAILED', 'Unable to retrieve the story at this time.', createRequestId(req));
+    return null;
+  }
+}
+
+module.exports = { listStories, getStory, getStoryArticles, getStoryTimeline, getStorySources, buildStoryFilter, findStory };
