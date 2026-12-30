@@ -1,6 +1,6 @@
 const crypto = require('crypto');
-const ApiClient = require('../../models/apiClient.model');
-const ApiUsage = require('../../models/apiUsage.model');
+const ApiClient = require('../models/apiClient.model');
+const ApiUsage = require('../models/apiUsage.model');
 
 const DEFAULT_IP_LIMIT = Math.max(1, Number.parseInt(process.env.API_IP_RATE_LIMIT_PER_MINUTE, 10) || 120);
 const API_AUTH_REQUIRED = process.env.API_AUTH_REQUIRED === 'true'
