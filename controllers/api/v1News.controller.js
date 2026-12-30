@@ -89,7 +89,11 @@ async function getCategoryNews(req, res) {
 }
 
 async function getSourceNews(req, res) {
-  return listArticles(req, res, { source_id: req.params.sourceId });
+  return listArticles(req, res, { $or: [
+    { source_id: req.params.sourceId },
+    { publisher_id: req.params.sourceId },
+    { collector_id: req.params.sourceId },
+  ] });
 }
 
 async function getArticle(req, res) {
