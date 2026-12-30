@@ -9,6 +9,7 @@ const { createLogger } = require('./utils/logger');
 
 const config = loadRuntimeConfig();
 const logger = createLogger();
+require('./services/collection/rssTransport');
 const latestRouter = require('./routes/news/latest.routes');
 const clusterRouter = require('./routes/news/cluster.routes');
 const feedRouter = require('./routes/news/feed.routes');
