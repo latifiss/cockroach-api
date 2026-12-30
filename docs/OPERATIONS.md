@@ -15,6 +15,9 @@
 | SOURCE_DOMAIN_CONCURRENCY | 2 | Maximum concurrent collectors for the same normalized publisher host |
 | CLUSTER_CANDIDATE_CONCURRENCY | 4 | Maximum concurrent story-cluster candidate searches |
 | COLLECTION_TIMEOUT_MS | 20000 | Per-attempt publisher timeout |
+| SOURCE_MAX_RESPONSE_BYTES | 5242880 | Maximum decompressed publisher response body in bytes |
+| SOURCE_HTTP_CACHE_RETENTION_DAYS | 30 | TTL for publisher ETag/Last-Modified validators and cached feed bodies |
+| SOURCE_HTTP_USER_AGENT | TheNewsAPI/1.0 | Descriptive publisher request identity and contact information |
 | COLLECTION_RETRY_ATTEMPTS | 1 | Maximum retries after a failed attempt |
 | COLLECTION_RETRY_DELAY_MS | 500 | Base retry delay |
 | SOURCE_POLL_INTERVAL_MS | 300000 | Per-source polling interval in milliseconds |
@@ -45,6 +48,14 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 | `GET /api/operations/collections/:id` | Source outcomes for a legacy collection run |
 
 Source health statuses are `healthy`, `degraded`, `failing`, and `unknown`. A successful fetch with no new articles is not automatically a failure.
+
+## Publisher HTTP acquisition
+
+RSS adapters using `rss-parser.parseURL` are routed through the shared HTTP transport. It sends ETag and Last-Modified validators, reuses the cached response body for HTTP 304, limits response size and time, disables automatic redirects, validates every redirect, rejects non-HTTP schemes and embedded URL credentials, blocks private/reserved DNS destinations, pins the resolved address for the request, and uses a descriptive User-Agent. Cached feed bodies and validators expire after `SOURCE_HTTP_CACHE_RETENTION_DAYS`. The transport applies to the RSS parser URL path; custom adapters that use their own HTTP clients must use the shared transport or implement equivalent controls before they are considered compliant.
+
+## Publisher rights and permissions
+
+Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative; source-by-source legal review remains a required operational task.
 
 ## Publisher retry behavior
 

@@ -1,3 +1,4 @@
+require('./rssTransport');
 const newsSources = require('../../sourcesIndex');
 const { loadRuntimeConfig } = require('../../config/runtime');
 const { createSourceRegistry } = require('./sourceRegistry');

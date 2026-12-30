@@ -49,6 +49,19 @@ function createSourceRegistry(fetchers) {
     const sourceTags = Array.isArray(fetcher.sourceTags) ? [...fetcher.sourceTags] : [];
     const sourceOrigin = String(fetcher.sourceOrigin || '').trim();
     const sourceCredibility = fetcher.sourceCredibility ?? null;
+    const sourceRights = Object.freeze({
+      acquisition_method: fetcher.acquisitionMethod || 'unknown',
+      permission_status: fetcher.permissionStatus || 'unverified',
+      license_name: fetcher.licenseName || null,
+      terms_url: fetcher.termsUrl || null,
+      attribution_required: fetcher.attributionRequired !== false,
+      redistribution_allowed: fetcher.redistributionAllowed === true,
+      excerpt_allowed: fetcher.excerptAllowed === true,
+      full_text_allowed: fetcher.fullTextAllowed === true,
+      image_reuse_allowed: fetcher.imageReuseAllowed === true,
+      retention_days: Number.isInteger(fetcher.contentRetentionDays) ? fetcher.contentRetentionDays : null,
+      reviewed_at: fetcher.permissionReviewedAt || null,
+    });
 
     seenIds.set(id, fetcher);
     seenFunctions.add(fetcher);
@@ -61,6 +74,7 @@ function createSourceRegistry(fetchers) {
       source_tags: Object.freeze(sourceTags),
       source_origin: sourceOrigin,
       source_credibility: sourceCredibility,
+      source_rights: sourceRights,
       fetch: fetcher,
     }));
   });

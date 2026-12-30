@@ -9,6 +9,7 @@ function listSources(req, res) {
     category: source.source_category,
     tags: [...source.source_tags],
     origin: source.source_origin || null,
+    rights: { ...source.source_rights },
   }));
   return res.json({
     data: sources,
