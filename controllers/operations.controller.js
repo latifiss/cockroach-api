@@ -3,6 +3,8 @@ const SourceHealth = require('../models/sourceHealth.model');
 const SchedulerLease = require('../models/schedulerLease.model');
 const { resolveSourceName } = require('../services/collection/sourceRegistry');
 const { sourceRegistry } = require('../services/collection');
+const SourceRunLog = require('../models/sourceRunLog.model');
+const { parsePagination } = require('../services/api/query');
 
 const PIPELINE_LEASE_ID = 'news-intelligence-pipeline';
 const PIPELINE_STALE_AFTER_MS = Math.max(60 * 1000, Number.parseInt(process.env.PIPELINE_STALE_AFTER_MS, 10) || 10 * 60 * 1000);
@@ -180,6 +182,63 @@ async function getSourceHealth(req, res) {
   }
 }
 
+async function getSourceFailures(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return res.status(400).json({ error: pagination.error });
+  try {
+    const filter = { status: { $in: ['degraded', 'failing'] } };
+    const [sources, total] = await Promise.all([
+      SourceHealth.find(filter).sort({ status: 1, last_attempt_at: -1 })
+        .skip(pagination.skip).limit(pagination.limit).lean(),
+      SourceHealth.countDocuments(filter),
+    ]);
+    return res.json({
+      data: sources,
+      meta: { page: pagination.page, limit: pagination.limit, total, hasMore: pagination.skip + sources.length < total },
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve source failures' });
+  }
+}
+
+async function getSourceDetail(req, res) {
+  try {
+    const source = await SourceHealth.findOne({ source_id: req.params.sourceId }).lean();
+    if (!source) return res.status(404).json({ error: 'Source health record not found' });
+    const recentRuns = await SourceRunLog.find({ source_id: req.params.sourceId })
+      .sort({ started_at: -1 }).limit(10).lean();
+    return res.json({ source, recent_runs: recentRuns });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve source details' });
+  }
+}
+
+async function getSourceRunHistory(req, res) {
+  const pagination = parsePagination(req.query);
+  if (pagination.error) return res.status(400).json({ error: pagination.error });
+  try {
+    const filter = {};
+    if (req.query.sourceId) filter.source_id = String(req.query.sourceId).trim();
+    if (req.query.status) {
+      if (!['succeeded', 'partial', 'failed'].includes(req.query.status)) {
+        return res.status(400).json({ error: 'Invalid source run status' });
+      }
+      filter.status = req.query.status;
+    }
+    const [runs, total] = await Promise.all([
+      SourceRunLog.find(filter).sort({ started_at: -1 }).skip(pagination.skip)
+        .limit(pagination.limit).lean(),
+      SourceRunLog.countDocuments(filter),
+    ]);
+    return res.json({
+      data: runs,
+      meta: { page: pagination.page, limit: pagination.limit, total, hasMore: pagination.skip + runs.length < total },
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve source run history' });
+  }
+}
+
 async function getCollectionRuns(req, res) {
   try {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
@@ -211,6 +270,9 @@ module.exports = {
   getHealthSummary,
   getPipelineHealth,
   getSourceHealth,
+  getSourceFailures,
+  getSourceDetail,
+  getSourceRunHistory,
   getCollectionRuns,
   getCollectionRun,
   getPipelineStatus,
