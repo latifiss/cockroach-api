@@ -44,6 +44,7 @@ async function findQueuedAndRecentArticles(Latest, { queuedIds, cutoff, limit, l
 
 function findRecentlyIngestedArticles(Latest, { cutoff, limit, cursor = null, logger }) {
   const dateFilter = {
+    article_id: { $type: 'string', $regex: '\\S' },
     $or: [
       { first_seen_at: { $gte: cutoff } },
       { published_at: { $gte: cutoff } },

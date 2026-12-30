@@ -88,6 +88,7 @@ test('logs startup recovery query counts and shape', async () => {
 
   assert.deepEqual(result, articles);
   assert.deepEqual(calls[0].filter, {
+    article_id: { $type: 'string', $regex: '\\S' },
     $or: [
       { first_seen_at: { $gte: cutoff } },
       { published_at: { $gte: cutoff } },
@@ -123,6 +124,7 @@ test('uses a stable document keyset cursor for later recovery pages', async () =
   assert.deepEqual(calls[0].filter, {
     $and: [
       {
+        article_id: { $type: 'string', $regex: '\\S' },
         $or: [
           { first_seen_at: { $gte: cutoff } },
           { published_at: { $gte: cutoff } },
@@ -191,4 +193,22 @@ test('waits for both batch queries to settle before reporting a query failure', 
   releaseRecentQuery([]);
   await assert.rejects(batch, /queued lookup failed/);
   assert.equal(settled, true);
+});
+
+
+test('excludes missing and blank article identities from startup recovery pages', async () => {
+  const calls = [];
+  const articles = [{ article_id: 'article-1', _id: 'document-1' }];
+  const Latest = createLatestModel({
+    calls,
+    resultsByFilter() { return Promise.resolve(articles); },
+  });
+
+  await findRecentlyIngestedArticles(Latest, {
+    cutoff: new Date('2026-01-01T00:00:00.000Z'),
+    limit: 50,
+    logger: { info() {}, error() {} },
+  });
+
+  assert.deepEqual(calls[0].filter.article_id, { $type: 'string', $regex: '\\S' });
 });
