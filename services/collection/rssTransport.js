@@ -205,9 +205,9 @@ function restoreAxiosResponseData(response, responseType) {
   return text;
 }
 
-function installSafeAxiosTransport() {
-  if (axios.__theNewsApiSafeTransport) return;
-  axios.interceptors.request.use(async (config) => {
+function installSafeAxiosTransport(client = axios) {
+  if (client.__theNewsApiSafeTransport) return;
+  client.interceptors.request.use(async (config) => {
     if (config.__skipPublisherTransport || !['http:', 'https:'].includes(new URL(config.url, config.baseURL).protocol)) return config;
     if (String(config.method || 'get').toLowerCase() !== 'get') return config;
 
@@ -216,7 +216,7 @@ function installSafeAxiosTransport() {
     if (responseType === 'stream') {
       throw Object.assign(new Error('Streaming publisher responses are not supported by the bounded transport'), { code: 'UNBOUNDED_SOURCE_RESPONSE' });
     }
-    const requestUrl = new URL(axios.getUri(config));
+    const requestUrl = new URL(client.getUri(config));
     const url = validatePublisherUrl(requestUrl.toString());
     const transportOptions = config.__publisherTransportOptions || {};
     const resolved = await (transportOptions.resolveHost || resolvePublicHost)(url.hostname);
@@ -259,7 +259,7 @@ function installSafeAxiosTransport() {
     return config;
   });
 
-  axios.interceptors.response.use(async (response) => {
+  client.interceptors.response.use(async (response) => {
     const state = response.config.__publisherTransport;
     if (!state) return response;
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -279,7 +279,7 @@ function installSafeAxiosTransport() {
       delete nextConfig.headers['if-none-match'];
       delete nextConfig.headers['if-modified-since'];
       delete nextConfig.__publisherTransport;
-      return axios.request(nextConfig);
+      return client.request(nextConfig);
     }
 
     let body;
@@ -319,10 +319,17 @@ function installSafeAxiosTransport() {
     return response;
   });
 
-  Object.defineProperty(axios, '__theNewsApiSafeTransport', { value: true });
+  Object.defineProperty(client, '__theNewsApiSafeTransport', { value: true });
 }
 
-installSafeAxiosTransport();
+const originalAxiosCreate = axios.create.bind(axios);
+axios.create = function createSafeAxiosInstance(config) {
+  const instance = originalAxiosCreate(config);
+  installSafeAxiosTransport(instance);
+  return instance;
+};
+
+installSafeAxiosTransport(axios);
 
 module.exports = {
   requestFeed,
