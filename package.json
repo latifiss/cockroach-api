@@ -9,7 +9,8 @@
     "test:watch": "node --test --watch",
     "diagnose:integrity": "node scripts/diagnoseNewsIntegrity.js",
     "repair:cluster-membership": "node scripts/repairNewsClusterMembership.js",
-    "test:transactions": "node scripts/testNewsPersistenceTransactions.js"
+    "test:transactions": "node scripts/testNewsPersistenceTransactions.js",
+    "smoke:delivery": "node scripts/smokeTestNewsDelivery.js"
   },
   "keywords": [],
   "author": "",

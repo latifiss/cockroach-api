@@ -73,13 +73,13 @@ Webhook subscriptions are managed with an API key carrying the `webhooks:manage`
 
 ## Publisher HTTP acquisition
 
-RSS adapters using `rss-parser.parseURL` are routed through the shared HTTP transport. It sends ETag and Last-Modified validators, reuses the cached response body for HTTP 304, limits response size and time, disables automatic redirects, validates every redirect, rejects non-HTTP schemes and embedded URL credentials, blocks private/reserved DNS destinations, pins the resolved address for the request, and uses a descriptive User-Agent. Cached feed bodies and validators expire after `SOURCE_HTTP_CACHE_RETENTION_DAYS`. The transport applies to the RSS parser URL path; custom adapters that use their own HTTP clients must use the shared transport or implement equivalent controls before they are considered compliant.
+RSS adapters using `rss-parser.parseURL` and custom Axios GET adapters are routed through the shared HTTP transport. It sends ETag and Last-Modified validators, reuses cached response bodies for HTTP 304, limits decompressed response size and request time, disables automatic redirects and ambient proxies, validates each redirect, rejects non-HTTP schemes and embedded URL credentials, blocks private/reserved DNS destinations, pins resolved addresses for each request, and uses a descriptive User-Agent. Cached response bodies and validators expire after `SOURCE_HTTP_CACHE_RETENTION_DAYS`. Unbounded streaming Axios responses are rejected. Native fetch/custom clients must use `requestFeed` or an equivalent reviewed transport; TalkSport has been migrated to the shared RSS path.
 
 ## Publisher rights and permissions
 
 Rights reviews are stored in the `source_policies` collection. Operations users can inspect configured sources with `GET /api/operations/source-policies` and record a review with `PUT /api/operations/sources/:sourceId/policy`. The policy records acquisition method, permission status, license and terms URL, attribution, separate headline/excerpt/full-text/image permissions, redistribution permission, retention days, reviewer and review-due date. `unverified`, `restricted` and `blocked` sources cannot be granted content permissions. The public source directory exposes reviewed rights fields but not internal review notes.
 
-Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative; source-by-source legal review remains a required operational task.
+Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative. The public API applies persisted source-policy checks: only permitted/licensed sources with explicit headline redistribution permission are delivered; excerpts and images require their separate permissions. Legal review remains a human operation and must be recorded through the protected source-policy endpoints.
 
 ## Publisher retry behavior
 
@@ -114,6 +114,7 @@ The versioned read API omits the full `content` field from article responses. It
 3. Run `npm test` in CI before deployment.
 4. Confirm `/health/live` and `/health/ready` after startup.
 5. Verify source health, source history and pipeline state through protected operations endpoints.
+6. Run the read-only deployed delivery smoke test with `NEWS_API_BASE_URL`, `NEWS_API_KEY` (news/stories/sources scopes) and `OPS_API_TOKEN`: `npm run smoke:delivery`. Set `NEWS_WEBHOOK_API_KEY` (with `webhooks:manage`) to include webhook subscription access checks. The smoke test performs GET requests only and does not create or modify records.
 6. Confirm the source-polling lease is active before treating collection as operational.
 
 The existing article and story collections are retained. The changes described here do not perform destructive cleanup, cluster rebuilds or membership rewrites.

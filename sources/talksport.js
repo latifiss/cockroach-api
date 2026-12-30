@@ -1,6 +1,5 @@
 const Parser = require('rss-parser');
 const crypto = require('crypto');
-const https = require('https');
 
 const parser = new Parser({
   customFields: {
@@ -33,51 +32,7 @@ const fetchTalkSportNews = async () => {
   const websiteName = 'talksport';
 
   try {
-    const response = await fetch(rssUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Accept: 'application/rss+xml, application/xml, text/xml, */*',
-      },
-      redirect: 'follow',
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const xmlText = await response.text();
-
-    if (
-      xmlText.includes('Verifying your device') ||
-      xmlText.includes('Verification failed')
-    ) {
-      console.error(
-        'RSS feed is behind verification wall - trying alternative approach',
-      );
-      const altResponse = await fetch(rssUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-GB,en;q=0.9',
-          'Cache-Control': 'no-cache',
-        },
-      });
-
-      const altText = await altResponse.text();
-      if (altText.includes('Verifying')) {
-        throw new Error(
-          'Unable to bypass TalkSport verification - feed may require JavaScript',
-        );
-      }
-
-      const feed = await parser.parseString(altText);
-      return processFeed(feed, websiteName);
-    }
-
-    const feed = await parser.parseString(xmlText);
+    const feed = await parser.parseURL(rssUrl);
     return processFeed(feed, websiteName);
   } catch (error) {
     console.error('Error fetching TalkSport RSS feed:', error);
