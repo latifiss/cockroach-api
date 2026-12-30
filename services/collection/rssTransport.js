@@ -211,10 +211,10 @@ function installSafeAxiosTransport(client = axios) {
     if (config.__skipPublisherTransport || !['http:', 'https:'].includes(new URL(config.url, config.baseURL).protocol)) return config;
     if (String(config.method || 'get').toLowerCase() !== 'get') return config;
 
-    const responseType = Object.prototype.hasOwnProperty.call(config, '__publisherOriginalResponseType')
-      ? config.__publisherOriginalResponseType
-      : config.responseType;
-    config.__publisherOriginalResponseType = responseType;
+    const responseType = config.__publisherOriginalResponseType === '__default__'
+      ? undefined
+      : config.__publisherOriginalResponseType || config.responseType;
+    config.__publisherOriginalResponseType = responseType || '__default__';
     if (responseType === 'stream') {
       throw Object.assign(new Error('Streaming publisher responses are not supported by the bounded transport'), { code: 'UNBOUNDED_SOURCE_RESPONSE' });
     }
