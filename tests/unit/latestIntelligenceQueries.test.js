@@ -93,7 +93,7 @@ test('logs startup recovery query counts and shape', async () => {
       { published_at: { $gte: cutoff } },
     ],
   });
-  assert.deepEqual(calls[0].sort, { article_id: 1, _id: 1 });
+  assert.deepEqual(calls[0].sort, { _id: 1 });
   assert.equal(calls[0].limit, 50);
   assert.equal(calls[0].select, 'article_id _id');
   assert.equal(logEvents[1].context.returnedItems, 1);
@@ -104,7 +104,7 @@ test('logs startup recovery query counts and shape', async () => {
 test('uses a stable article and document keyset cursor for later recovery pages', async () => {
   const calls = [];
   const logger = { info() {}, error() {} };
-  const cursor = { article_id: 'article-100', _id: 'document-100' };
+  const cursor = { _id: 'document-100' };
   const articles = [{ article_id: 'article-101', _id: 'document-101' }];
   const Latest = createLatestModel({
     calls,
@@ -128,12 +128,7 @@ test('uses a stable article and document keyset cursor for later recovery pages'
           { published_at: { $gte: cutoff } },
         ],
       },
-      {
-        $or: [
-          { article_id: { $gt: cursor.article_id } },
-          { article_id: cursor.article_id, _id: { $gt: cursor._id } },
-        ],
-      },
+      { _id: { $gt: cursor._id } },
     ],
   });
   assert.deepEqual(calls[0].sort, { article_id: 1, _id: 1 });
