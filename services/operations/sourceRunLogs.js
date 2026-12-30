@@ -17,7 +17,7 @@ async function persistSourceRunLog(source, result, metrics = {}) {
   const startedAt = result.startedAt || new Date();
   const completedAt = result.completedAt || new Date();
   const errorCode = error?.code || null;
-  const httpStatus = Number(String(errorCode || '').match(/^HTTP_(\\d{3})$/)?.[1]) || null;
+  const httpStatus = String(errorCode || '').startsWith('HTTP_') ? Number.parseInt(String(errorCode).slice(5), 10) || null : null;
 
   return withMongoPersistence(() => SourceRunLog.create({
     run_id: randomUUID(),
