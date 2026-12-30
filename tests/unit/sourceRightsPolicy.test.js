@@ -1,0 +1,62 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { sourceRegistry } = require('../../services/collection');
+const {
+  getArticleRights,
+  applySourceRights,
+  applySourceRightsToList,
+} = require('../../services/api/sourceRightsPolicy');
+
+test('unknown publishers are treated as unverified and cannot redistribute descriptions or images', () => {
+  const rights = getArticleRights({ source_id: 'not-configured' });
+  assert.equal(rights.permission_status, 'unverified');
+  assert.equal(rights.redistribution_allowed, false);
+  const article = applySourceRights({
+    article_id: 'unknown-article',
+    source_id: 'not-configured',
+    title: 'A factual headline',
+    description: 'Publisher description',
+    meta_description: 'Publisher metadata',
+    content: 'Full publisher content',
+    image_url: 'https://publisher.example/image.jpg',
+    has_image: true,
+    link: 'https://publisher.example/story',
+  });
+  assert.equal(article.title, 'A factual headline');
+  assert.equal(article.link, 'https://publisher.example/story');
+  assert.equal('description' in article, false);
+  assert.equal('meta_description' in article, false);
+  assert.equal('content' in article, false);
+  assert.equal('image_url' in article, false);
+  assert.equal(article.has_image, false);
+});
+
+test('unreviewed configured publishers do not expose excerpt or image content through the API policy', () => {
+  const source = sourceRegistry.find((item) => item.source_rights.permission_status === 'unverified');
+  assert.ok(source);
+  const safe = applySourceRights({
+    article_id: 'configured-article',
+    source_id: source.publisher_id || source.id,
+    collector_id: source.id,
+    title: 'Headline',
+    description: 'Unlicensed excerpt',
+    image_url: 'https://publisher.example/image.jpg',
+    has_image: true,
+  });
+  assert.equal(safe.title, 'Headline');
+  assert.equal('description' in safe, false);
+  assert.equal('image_url' in safe, false);
+  assert.equal(safe.has_image, false);
+});
+
+test('rights policy sanitizes each article in a story response without mutating originals', () => {
+  const original = {
+    article_id: 'story-article',
+    source_id: 'unknown-source',
+    title: 'Story headline',
+    description: 'Unverified text',
+  };
+  const [safe] = applySourceRightsToList([original]);
+  assert.equal('description' in safe, false);
+  assert.equal(original.description, 'Unverified text');
+});
