@@ -1,5 +1,6 @@
 const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
+const { applySourceRights, applySourceRightsToList } = require('../../services/api/sourceRightsPolicy');
 const {
   parsePagination,
   parseDateRange,
@@ -64,7 +65,7 @@ async function listArticles(req, res, extra = {}) {
         .skip(pagination.skip).limit(pagination.limit).maxTimeMS(10000).lean(),
       Latest.countDocuments(built.filter).maxTimeMS(10000),
     ]);
-    return sendPage(res, req, articles, pagination, total);
+    return sendPage(res, req, applySourceRightsToList(articles), pagination, total);
   } catch {
     return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve news at this time.', requestId);
   }
@@ -105,7 +106,7 @@ async function getArticle(req, res) {
   try {
     const article = await Latest.findOne({ article_id: articleId }).select('-content').maxTimeMS(10000).lean();
     if (!article) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', createRequestId(req));
-    return res.json({ data: article, meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
+    return res.json({ data: applySourceRights(article), meta: { requestId: createRequestId(req), generatedAt: new Date().toISOString() } });
   } catch {
     return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve the article at this time.', createRequestId(req));
   }
@@ -137,7 +138,7 @@ async function getRelatedArticles(req, res) {
       'articles.image_url': 1,
     }).maxTimeMS(10000).lean();
     const related = (story?.articles || []).filter((article) => article.article_id !== articleId);
-    const data = related.slice(pagination.skip, pagination.skip + pagination.limit);
+    const data = applySourceRightsToList(related.slice(pagination.skip, pagination.skip + pagination.limit));
     return res.json({
       data,
       meta: {
