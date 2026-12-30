@@ -10,6 +10,11 @@ const {
 
 function buildArticleFilter(query, extra = {}) {
   const filter = { ...extra };
+  const clauses = [];
+  if (filter.$or) {
+    clauses.push({ $or: filter.$or });
+    delete filter.$or;
+  }
   const dateRange = parseDateRange(query);
   if (dateRange.error) return dateRange;
   if (dateRange.from || dateRange.to) {
@@ -17,14 +22,17 @@ function buildArticleFilter(query, extra = {}) {
     if (dateRange.from) filter.published_at.$gte = dateRange.from;
     if (dateRange.to) filter.published_at.$lte = dateRange.to;
   }
-  if (query.source) filter.source_id = String(query.source).trim();
+  if (query.source) {
+    const sourceId = String(query.source).trim();
+    clauses.push({ $or: [{ source_id: sourceId }, { publisher_id: sourceId }, { collector_id: sourceId }] });
+  }
   if (query.category) {
     const category = String(query.category).trim();
-    filter.$or = [
+    clauses.push({ $or: [
       { categories: category },
       { source_tags: category },
       { source_category: category },
-    ];
+    ] });
   }
   if (query.q) {
     const search = String(query.q).trim();
@@ -32,13 +40,14 @@ function buildArticleFilter(query, extra = {}) {
       return { error: { code: 'INVALID_QUERY', message: 'q must contain between 2 and 200 characters.' } };
     }
     const expression = new RegExp(escapeRegex(search), 'i');
-    filter.$and = [...(filter.$and || []), { $or: [
+    clauses.push({ $or: [
       { title: expression },
       { description: expression },
       { meta_description: expression },
       { source_name: expression },
-    ] }];
+    ] });
   }
+  if (clauses.length) filter.$and = [...(filter.$and || []), ...clauses];
   return { filter };
 }
 
