@@ -1,4 +1,5 @@
 const Latest = require('../../models/latest.model');
+const News = require('../../models/news.model');
 const {
   parsePagination,
   parseDateRange,
@@ -110,4 +111,36 @@ async function getArticle(req, res) {
   }
 }
 
-module.exports = { listArticles, getLatestNews, searchNews, getCategoryNews, getSourceNews, getArticle, buildArticleFilter };
+
+async function getRelatedArticles(req, res) {
+  const articleId = String(req.params.articleId || '').trim();
+  const requestId = createRequestId(req);
+  if (!articleId || articleId.length > 200) {
+    return sendError(res, 400, 'INVALID_ARTICLE_ID', 'A valid article ID is required.', requestId);
+  }
+  try {
+    const articleExists = await Latest.exists({ article_id: articleId }).maxTimeMS(10000);
+    if (!articleExists) return sendError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.', requestId);
+    const story = await News.findOne({ 'articles.article_id': articleId }, {
+      'articles.article_id': 1,
+      'articles.title': 1,
+      'articles.description': 1,
+      'articles.published_at': 1,
+      'articles.source_id': 1,
+      'articles.source_name': 1,
+      'articles.domain_url': 1,
+      'articles.canonical_url': 1,
+      'articles.link': 1,
+      'articles.image_url': 1,
+    }).maxTimeMS(10000).lean();
+    const related = (story?.articles || []).filter((article) => article.article_id !== articleId);
+    return res.json({
+      data: related,
+      meta: { requestId, generatedAt: new Date().toISOString(), total: related.length, storyId: story?.cluster_id || null },
+    });
+  } catch {
+    return sendError(res, 500, 'NEWS_QUERY_FAILED', 'Unable to retrieve related reporting at this time.', requestId);
+  }
+}
+
+module.exports = { listArticles, getLatestNews, searchNews, getCategoryNews, getSourceNews, getArticle, getRelatedArticles, buildArticleFilter };
