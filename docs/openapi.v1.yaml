@@ -165,6 +165,11 @@ paths:
       responses:
         '200': { description: Story publisher list }
 components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
   parameters:
     Page:
       in: query
@@ -182,3 +187,6 @@ components:
       in: query
       name: to
       schema: { type: string, format: date-time }
+
+security:
+  - ApiKeyAuth: []
