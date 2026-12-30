@@ -29,7 +29,8 @@ function parseDate(value, field) {
     return { error: { code: 'INVALID_DATE', message: field + ' must be an ISO 8601 date.' } };
   }
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return { error: { code: 'INVALID_DATE', message: field + ' must be a valid ISO 8601 date.' } };
+  const dateOnly = new Date(value.slice(0, 10) + 'T00:00:00.000Z');
+  if (Number.isNaN(date.getTime()) || Number.isNaN(dateOnly.getTime()) || dateOnly.toISOString().slice(0, 10) !== value.slice(0, 10)) return { error: { code: 'INVALID_DATE', message: field + ' must be a valid ISO 8601 date.' } };
   return { value: date };
 }
 
