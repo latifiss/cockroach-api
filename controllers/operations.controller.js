@@ -1,4 +1,4 @@
-const { randomUUID } = require('crypto');
+const { randomUUID, randomBytes, createHash } = require('crypto');
 const CollectionRun = require('../models/collectionRun.model');
 const SourceHealth = require('../models/sourceHealth.model');
 const SchedulerLease = require('../models/schedulerLease.model');
@@ -6,6 +6,7 @@ const { resolveSourceName } = require('../services/collection/sourceRegistry');
 const { sourceRegistry } = require('../services/collection');
 const SourceRunLog = require('../models/sourceRunLog.model');
 const SourceCheckRequest = require('../models/sourceCheckRequest.model');
+const ApiClient = require('../models/apiClient.model');
 const { parsePagination } = require('../services/api/query');
 const { getDistributedSourcePollingStatus } = require('../services/collection/sourcePollingService');
 
@@ -14,6 +15,117 @@ const PIPELINE_STALE_AFTER_MS = Math.max(60 * 1000, Number.parseInt(process.env.
 const configuredSourceNames = new Map(sourceRegistry.map(({ id, name }) => [id, name]));
 const configuredSourceDomains = new Map(sourceRegistry.map(({ id, domain_url }) => [id, domain_url]));
 const configuredSourceCategories = new Map(sourceRegistry.map(({ id, source_category }) => [id, source_category]));
+
+const API_SCOPES = new Set(['news:read', 'stories:read', 'sources:read']);
+
+function createApiKeyValue() {
+  return 'tn_live_' + randomBytes(32).toString('base64url');
+}
+
+function hashApiKey(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function parseApiClientLimits(body) {
+  const values = {
+    rate_limit_per_minute: body.rate_limit_per_minute ?? 60,
+    quota_per_day: body.quota_per_day ?? 10000,
+    quota_per_month: body.quota_per_month ?? 100000,
+  };
+  for (const [name, value] of Object.entries(values)) {
+    if (!Number.isInteger(value) || value < 1) return { error: name + ' must be a positive integer' };
+  }
+  if (values.rate_limit_per_minute > 10000 || values.quota_per_day > 10000000 || values.quota_per_month > 100000000) {
+    return { error: 'API client limits exceed the supported maximum' };
+  }
+  return { values };
+}
+
+async function listApiClients(req, res) {
+  try {
+    const clients = await ApiClient.find().select('-key_hash').sort({ createdAt: -1 }).lean();
+    return res.json({ data: clients });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve API clients' });
+  }
+}
+
+async function createApiClient(req, res) {
+  const name = String(req.body?.name || '').trim();
+  if (!name || name.length > 120) return res.status(400).json({ error: 'Client name is required and must be 120 characters or fewer' });
+  const scopes = req.body?.scopes ?? ['news:read', 'stories:read', 'sources:read'];
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((scope) => !API_SCOPES.has(scope))) {
+    return res.status(400).json({ error: 'Scopes must be a non-empty list of supported read scopes' });
+  }
+  const limits = parseApiClientLimits(req.body || {});
+  if (limits.error) return res.status(400).json({ error: limits.error });
+  let expiresAt = null;
+  if (req.body?.expires_at) {
+    expiresAt = new Date(req.body.expires_at);
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date()) {
+      return res.status(400).json({ error: 'expires_at must be a valid future date' });
+    }
+  }
+  const key = createApiKeyValue();
+  try {
+    const client = await ApiClient.create({
+      client_id: randomUUID(),
+      name,
+      key_hash: hashApiKey(key),
+      key_prefix: key.slice(0, 16),
+      scopes: [...new Set(scopes)],
+      ...limits.values,
+      expires_at: expiresAt,
+    });
+    return res.status(201).json({
+      data: {
+        client_id: client.client_id,
+        name: client.name,
+        key_prefix: client.key_prefix,
+        scopes: client.scopes,
+        rate_limit_per_minute: client.rate_limit_per_minute,
+        quota_per_day: client.quota_per_day,
+        quota_per_month: client.quota_per_month,
+        expires_at: client.expires_at,
+      },
+      secret: { api_key: key, warning: 'Copy this key now. It cannot be retrieved again.' },
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to create API client' });
+  }
+}
+
+async function rotateApiClientKey(req, res) {
+  const key = createApiKeyValue();
+  try {
+    const client = await ApiClient.findOneAndUpdate(
+      { client_id: req.params.clientId, status: 'active' },
+      { $set: { key_hash: hashApiKey(key), key_prefix: key.slice(0, 16) } },
+      { new: true }
+    ).select('-key_hash').lean();
+    if (!client) return res.status(404).json({ error: 'Active API client not found' });
+    return res.json({
+      data: client,
+      secret: { api_key: key, warning: 'The previous key is now invalid. Copy this key now; it cannot be retrieved again.' },
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to rotate API client key' });
+  }
+}
+
+async function revokeApiClient(req, res) {
+  try {
+    const client = await ApiClient.findOneAndUpdate(
+      { client_id: req.params.clientId, status: 'active' },
+      { $set: { status: 'revoked', revoked_at: new Date() } },
+      { new: true }
+    ).select('-key_hash').lean();
+    if (!client) return res.status(404).json({ error: 'Active API client not found' });
+    return res.json({ data: client });
+  } catch {
+    return res.status(500).json({ error: 'Failed to revoke API client' });
+  }
+}
 
 function authorizeOperations(req, res, next) {
   const token = process.env.OPS_API_TOKEN;
@@ -375,6 +487,10 @@ async function getCollectionRun(req, res) {
 
 module.exports = {
   authorizeOperations,
+  listApiClients,
+  createApiClient,
+  rotateApiClientKey,
+  revokeApiClient,
   getHealthSummary,
   getPipelineHealth,
   getSourceHealth,

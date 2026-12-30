@@ -15,6 +15,9 @@
 | SOURCE_DOMAIN_CONCURRENCY | 2 | Maximum concurrent collectors for the same normalized publisher host |
 | CLUSTER_CANDIDATE_CONCURRENCY | 4 | Maximum concurrent story-cluster candidate searches |
 | COLLECTION_TIMEOUT_MS | 20000 | Per-attempt publisher timeout |
+| SOURCE_MAX_RESPONSE_BYTES | 5242880 | Maximum decompressed publisher response body in bytes |
+| SOURCE_HTTP_CACHE_RETENTION_DAYS | 30 | TTL for publisher ETag/Last-Modified validators and cached feed bodies |
+| SOURCE_HTTP_USER_AGENT | TheNewsAPI/1.0 | Descriptive publisher request identity and contact information |
 | COLLECTION_RETRY_ATTEMPTS | 1 | Maximum retries after a failed attempt |
 | COLLECTION_RETRY_DELAY_MS | 500 | Base retry delay |
 | SOURCE_POLL_INTERVAL_MS | 300000 | Per-source polling interval in milliseconds |
@@ -23,9 +26,18 @@
 | INTELLIGENCE_ARTICLE_LIMIT | 1000 | Maximum article candidates loaded per intelligence batch |
 | SOURCE_RUN_LOG_RETENTION_DAYS | 3 | Detailed per-source run log retention |
 | SOURCE_CHECK_REQUEST_RETENTION_DAYS | 3 | Manual source check request retention |
-| OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
+| OPS_API_TOKEN | — | Bearer token protecting operational endpoints and API client administration |
+| API_AUTH_REQUIRED | true in production | Require an API key for versioned read endpoints |
+| API_IP_RATE_LIMIT_PER_MINUTE | 120 | Distributed per-IP limit for unauthenticated development access |
+| SOURCE_MAX_RESPONSE_BYTES | 5242880 | Maximum publisher response body size |
+| SOURCE_HTTP_CACHE_RETENTION_DAYS | 30 | Conditional publisher feed cache retention |
+| SOURCE_HTTP_USER_AGENT | TheNewsAPI/1.0 | Publisher request identity |
 
 Set a long, random `OPS_API_TOKEN` before exposing operations routes. When it is not configured, operations routes return 404 rather than exposing operational data.
+
+## API client access
+
+The versioned read API accepts `x-api-key`. Production requires keys by default; set `API_AUTH_REQUIRED=false` only when deliberately operating a public, IP-limited development/read surface. Keys are generated with 256 bits of randomness and only SHA-256 hashes are stored. A key is shown once at creation or rotation. Operations endpoints for client administration require the existing `OPS_API_TOKEN` and support listing, creation, rotation and revocation. Client scopes are `news:read`, `stories:read` and `sources:read`. Minute rate limits and daily/monthly quotas are enforced with MongoDB atomic usage buckets shared across API workers. Rate-limit responses return HTTP 429 and `Retry-After`.
 
 ## Operational endpoints
 
@@ -33,6 +45,10 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /api/operations/api-clients` | List API clients without secret hashes |
+| `POST /api/operations/api-clients` | Create a client and reveal its API key once |
+| `POST /api/operations/api-clients/:clientId/rotate` | Rotate a client key and invalidate the previous key |
+| `POST /api/operations/api-clients/:clientId/revoke` | Revoke a client key |
 | `GET /api/operations/health/summary` | Configured source health, active source-polling state, queue metrics and recent pipeline state |
 | `GET /api/operations/health/pipeline` | Pipeline lifecycle, source-polling lease, current stage and recent persisted runs |
 | `GET /api/operations/sources?page=1&limit=20&status=healthy` | Paginated current source health |
@@ -45,6 +61,14 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 | `GET /api/operations/collections/:id` | Source outcomes for a legacy collection run |
 
 Source health statuses are `healthy`, `degraded`, `failing`, and `unknown`. A successful fetch with no new articles is not automatically a failure.
+
+## Publisher HTTP acquisition
+
+RSS adapters using `rss-parser.parseURL` are routed through the shared HTTP transport. It sends ETag and Last-Modified validators, reuses the cached response body for HTTP 304, limits response size and time, disables automatic redirects, validates every redirect, rejects non-HTTP schemes and embedded URL credentials, blocks private/reserved DNS destinations, pins the resolved address for the request, and uses a descriptive User-Agent. Cached feed bodies and validators expire after `SOURCE_HTTP_CACHE_RETENTION_DAYS`. The transport applies to the RSS parser URL path; custom adapters that use their own HTTP clients must use the shared transport or implement equivalent controls before they are considered compliant.
+
+## Publisher rights and permissions
+
+Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative; source-by-source legal review remains a required operational task.
 
 ## Publisher retry behavior
 

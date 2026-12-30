@@ -3,6 +3,9 @@ const news = require('../controllers/api/v1News.controller');
 const stories = require('../controllers/api/v1Stories.controller');
 const sources = require('../controllers/api/v1Sources.controller');
 const health = require('../controllers/api/v1Health.controller');
+const { createApiAccessMiddleware } = require('../middleware/apiAccess');
+
+router.use(createApiAccessMiddleware());
 
 router.use((req, res, next) => {
   if (req.method === 'GET' && req.path !== '/health' && req.path !== '/version') {

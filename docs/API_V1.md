@@ -31,7 +31,7 @@ Story lists accept `page`, `limit`, `q`, `category` and `source`. The story arti
 
 ## Sources and version
 
-- `GET /sources` — configured source metadata, without private feed credentials.
+- `GET /sources` — configured source metadata and explicit rights/permission status, without private feed credentials. Unreviewed source rights are reported as `unverified`.
 - `GET /version` — API/service version.
 
 ## Response and errors
@@ -39,6 +39,10 @@ Story lists accept `page`, `limit`, `q`, `category` and `source`. The story arti
 Successful list responses use `data` and `meta` with request ID, generation time, pagination, total and `hasMore`. Resource responses use `data` and `meta`.
 
 Errors use `error.code`, `error.message` and `error.requestId`. Invalid pagination/date/search inputs return HTTP 400; missing resources return 404; unexpected database errors return a generic 500 response without stack traces or database details.
+
+## Authentication and quotas
+
+Send `x-api-key: tn_live_...` on versioned read requests. Keys are scoped to news, story and source reads and have configurable per-minute, daily and monthly limits. Invalid or revoked keys return 401, insufficient scopes return 403, and exhausted quotas return 429 with `Retry-After`. In production, API-key authentication is required by default. Health and version endpoints remain public and minimal.
 
 ## Caching
 
