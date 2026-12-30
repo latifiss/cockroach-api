@@ -9,7 +9,6 @@ const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
 const { clusterNewsArticles } = require('../../utils/newsCluster');
 const { persistNewsClustersIncremental } = require('../articles/newsPersistence');
-const { updateNewsCache } = require('../../controllers/news/feed.controller');
 const { loadRuntimeConfig } = require('../../config/runtime');
 const { createLogger } = require('../../utils/logger');
 const { randomUUID } = require('crypto');
@@ -233,8 +232,6 @@ async function processIntelligenceQueueInternal() {
   intelligenceStage = 'idle';
   lastBatchCompletedAt = new Date();
   scheduleMetricsPublish();
-
-  updateNewsCache().catch((error) => logger.error('Incremental news cache refresh failed; API workers will refresh on demand', { error }));
 
   logger.banner('INTELLIGENCE BATCH COMPLETED', {
     queuedArticles: queuedIds.length,
