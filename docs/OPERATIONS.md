@@ -12,6 +12,7 @@
 | MONGODB_SCHEDULER_MAX_POOL_SIZE | 6 | Scheduler worker MongoDB pool size |
 | MONGO_PERSISTENCE_CONCURRENCY | 3 | Bounded concurrent MongoDB persistence operations |
 | COLLECTION_CONCURRENCY | 8 | Maximum concurrent publisher adapters |
+| SOURCE_DOMAIN_CONCURRENCY | 2 | Maximum concurrent collectors for the same normalized publisher host |
 | CLUSTER_CANDIDATE_CONCURRENCY | 4 | Maximum concurrent story-cluster candidate searches |
 | COLLECTION_TIMEOUT_MS | 20000 | Per-attempt publisher timeout |
 | COLLECTION_RETRY_ATTEMPTS | 1 | Maximum retries after a failed attempt |
@@ -55,7 +56,7 @@ The active source-polling worker writes one structured `source_run_logs` record 
 
 ## Active aggregation pipeline
 
-The application uses one coordinated source-polling worker protected by a MongoDB lease. Each configured source is polled on its own interval (`SOURCE_POLL_INTERVAL_MS`, default five minutes) with bounded global concurrency. The worker normalizes and persists each successful source independently; one publisher failure does not cancel other sources. The application does not start the legacy cron job modules alongside this worker, because that would create a second collection path.
+The application uses one coordinated source-polling worker protected by a MongoDB lease. Each configured source is polled on its own interval (`SOURCE_POLL_INTERVAL_MS`, default five minutes) with bounded global and per-publisher-host concurrency. The worker normalizes and persists each successful source independently; one publisher failure does not cancel other sources. The application does not start the legacy cron job modules alongside this worker, because that would create a second collection path.
 
 New and materially changed canonical article IDs are queued for incremental story processing after a short debounce. The worker also performs bounded startup recovery over recently ingested articles using a fixed 24-hour cutoff and stable keyset pages.
 

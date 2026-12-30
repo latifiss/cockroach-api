@@ -21,10 +21,12 @@ const {
   findRecentlyIngestedArticles,
 } = require('../articles/latestIntelligenceQueries');
 const { createIntelligenceArticleQueue } = require('./intelligenceArticleQueue');
+const { getSourceDomain, acquireDomainSlot, releaseDomainSlot } = require('./domainConcurrency');
 
 const logger = createLogger();
 const POLL_INTERVAL_MS = Math.max(30000, Number.parseInt(process.env.SOURCE_POLL_INTERVAL_MS, 10) || 5 * 60 * 1000);
 const SOURCE_POLL_CONCURRENCY = loadRuntimeConfig().collectionConcurrency;
+const SOURCE_DOMAIN_CONCURRENCY = Math.max(1, Number.parseInt(process.env.SOURCE_DOMAIN_CONCURRENCY, 10) || 2);
 const INTELLIGENCE_DEBOUNCE_MS = Math.max(1000, Number.parseInt(process.env.INTELLIGENCE_DEBOUNCE_MS, 10) || 10000);
 const INTELLIGENCE_LOOKBACK_HOURS = Math.max(1, Number.parseInt(process.env.INTELLIGENCE_LOOKBACK_HOURS, 10) || 6);
 const INTELLIGENCE_ARTICLE_LIMIT = Math.max(100, Number.parseInt(process.env.INTELLIGENCE_ARTICLE_LIMIT, 10) || 1000);
@@ -60,6 +62,7 @@ const sourcePollingTimers = new Map();
 const inFlightSources = new Set();
 const sourcePollQueue = [];
 const queuedSources = new Set();
+const activeDomains = new Map();
 
 function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -68,6 +71,7 @@ function wait(milliseconds) {
 function getPollingMetrics() {
   return {
     activePolls,
+    activeDomains: Object.fromEntries(activeDomains),
     inFlightSources: [...inFlightSources],
     pendingIntelligenceArticles: pendingArticleIds.size,
     mongoPersistence: getMongoPersistenceStatus(),
@@ -303,9 +307,22 @@ function enqueueSourcePoll(source) {
 
 function drainSourcePollQueue() {
   while (!stopped && activePolls < SOURCE_POLL_CONCURRENCY && sourcePollQueue.length > 0) {
-    const source = sourcePollQueue.shift();
-    queuedSources.delete(source.id);
-    if (inFlightSources.has(source.id)) continue;
+    const queuedCount = sourcePollQueue.length;
+    let source = null;
+    for (let index = 0; index < queuedCount; index += 1) {
+      const candidate = sourcePollQueue.shift();
+      queuedSources.delete(candidate.id);
+      if (inFlightSources.has(candidate.id)) continue;
+      const domain = getSourceDomain(candidate);
+      if ((activeDomains.get(domain) || 0) >= SOURCE_DOMAIN_CONCURRENCY) {
+        sourcePollQueue.push(candidate);
+        queuedSources.add(candidate.id);
+        continue;
+      }
+      source = candidate;
+      break;
+    }
+    if (!source) return;
     collectOneSource(source).catch((error) => {
       logger.error('Publisher collection escaped its error handler', { source: source.name, error });
     });
@@ -314,6 +331,8 @@ function drainSourcePollQueue() {
 
 async function collectOneSource(source) {
   if (stopped || inFlightSources.has(source.id)) return;
+  const domain = acquireDomainSlot(activeDomains, source, SOURCE_DOMAIN_CONCURRENCY);
+  if (!domain) return;
   inFlightSources.add(source.id);
   activePolls += 1;
   scheduleMetricsPublish();
@@ -434,6 +453,7 @@ async function collectOneSource(source) {
   } finally {
     activePolls -= 1;
     inFlightSources.delete(source.id);
+    releaseDomainSlot(activeDomains, domain);
     scheduleMetricsPublish();
     drainSourcePollQueue();
   }
@@ -456,10 +476,6 @@ async function processManualSourceChecks() {
     const pending = await SourceCheckRequest.findOne({ status: 'pending' })
       .sort({ requested_at: 1 }).lean();
     if (!pending) return;
-    if (activePolls >= SOURCE_POLL_CONCURRENCY
-      || inFlightSources.has(pending.source_id)
-      || queuedSources.has(pending.source_id)) return;
-
     const source = sourceRegistry.find((item) => item.id === pending.source_id);
     if (!source) {
       await SourceCheckRequest.updateOne(
@@ -469,13 +485,19 @@ async function processManualSourceChecks() {
       return;
     }
 
+    const domain = getSourceDomain(source);
+    if (activePolls >= SOURCE_POLL_CONCURRENCY
+      || (activeDomains.get(domain) || 0) >= SOURCE_DOMAIN_CONCURRENCY
+      || inFlightSources.has(source.id)
+      || queuedSources.has(source.id)) return;
+
     const claimed = await SourceCheckRequest.findOneAndUpdate(
       { _id: pending._id, status: 'pending' },
       { $set: { status: 'running', started_at: new Date() } },
       { new: true }
     ).lean();
     if (!claimed) return;
-    if (activePolls >= SOURCE_POLL_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
+    if (activePolls >= SOURCE_POLL_CONCURRENCY || (activeDomains.get(domain) || 0) >= SOURCE_DOMAIN_CONCURRENCY || inFlightSources.has(source.id) || queuedSources.has(source.id)) {
       await SourceCheckRequest.updateOne(
         { _id: claimed._id, status: 'running' },
         { $set: { status: 'pending', started_at: null } }
@@ -675,6 +697,7 @@ async function startSourcePolling() {
     sources: sourceRegistry.length,
     pollIntervalMs: POLL_INTERVAL_MS,
     concurrency: SOURCE_POLL_CONCURRENCY,
+    domainConcurrency: SOURCE_DOMAIN_CONCURRENCY,
     leaseOwner: sourcePollingOwner,
   });
   scheduleMetricsPublish();
@@ -731,6 +754,8 @@ function getSourcePollingStatus() {
     mongoPersistence: getMongoPersistenceStatus(),
     pollIntervalMs: POLL_INTERVAL_MS,
     sourcePollConcurrency: SOURCE_POLL_CONCURRENCY,
+    sourceDomainConcurrency: SOURCE_DOMAIN_CONCURRENCY,
+    activeDomains: Object.fromEntries(activeDomains),
     queuedSources: sourcePollQueue.length,
   };
 }
@@ -750,6 +775,7 @@ async function getDistributedSourcePollingStatus() {
     pendingIntelligenceArticles: isLocalOwner ? pendingArticleIds.size : (lease?.polling_metrics?.pendingIntelligenceArticles ?? null),
     mongoPersistence: isLocalOwner ? getMongoPersistenceStatus() : (lease?.polling_metrics?.mongoPersistence ?? null),
     activePolls: isLocalOwner ? activePolls : (lease?.polling_metrics?.activePolls ?? null),
+    activeDomains: isLocalOwner ? Object.fromEntries(activeDomains) : (lease?.polling_metrics?.activeDomains ?? null),
     inFlightSources: isLocalOwner ? [...inFlightSources] : (lease?.polling_metrics?.inFlightSources ?? null),
     intelligenceStage: lease?.polling_metrics?.intelligenceStage ?? (isLocalOwner ? intelligenceStage : null),
     lastQueueTriggeredAt: lease?.polling_metrics?.lastQueueTriggeredAt ?? null,
