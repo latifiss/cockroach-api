@@ -36,9 +36,9 @@ function hash(value) {
 function createCanonicalArticleSlug(article) {
   const title = generateSlug(article.title).slice(0, 100) || 'article';
   const source = generateSlug(article.source_name || article.source_id || 'unknown-source').slice(0, 40) || 'unknown-source';
-  const identity = String(article.article_id || hash(\`\${article.source_id || 'unknown'}:\${article.title || ''}\`));
+  const identity = String(article.article_id || hash(String(article.source_id || 'unknown') + ':' + String(article.title || '')));
   const suffix = /^[a-f0-9]{64}$/i.test(identity) ? identity.slice(0, 16).toLowerCase() : hash(identity).slice(0, 16);
-  return \`\${title}-\${source}-\${suffix}\`;
+  return title + '-' + source + '-' + suffix;
 }
 
 function normalizeArticle(article, source = {}) {
@@ -54,10 +54,10 @@ function normalizeArticle(article, source = {}) {
   const urlIdentity = url ? url.replace(/^https?:\/\//i, '//') : '';
   const titleFingerprint = hash(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
   const identity = url
-    ? \`url:\${urlIdentity}\`
+    ? 'url:' + urlIdentity
     : article.article_id
-      ? \`external:\${sourceId || 'unknown'}:\${normalizeText(String(article.article_id))}\`
-      : \`source-title:\${sourceId || 'unknown'}:\${titleFingerprint}\`;
+      ? 'external:' + (sourceId || 'unknown') + ':' + normalizeText(String(article.article_id))
+      : 'source-title:' + (sourceId || 'unknown') + ':' + titleFingerprint;
 
   const publishedAt = article.published_at || article.pubDate || article.publishedAt || null;
   const parsedDate = publishedAt ? new Date(publishedAt) : null;
