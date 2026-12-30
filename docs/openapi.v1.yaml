@@ -1,0 +1,171 @@
+openapi: 3.1.0
+info:
+  title: The News API
+  version: 1.0.0
+  description: Versioned read API for persisted news articles and event-level story clusters.
+servers:
+  - url: http://localhost:5000/api/v1
+paths:
+  /version:
+    get:
+      summary: API version
+      responses:
+        '200':
+          description: Service and API version
+  /health:
+    get:
+      summary: Minimal public service health
+      responses:
+        '200':
+          description: API process and database dependency status
+        '503':
+          description: Database unavailable
+  /sources:
+    get:
+      summary: Configured publisher sources
+      responses:
+        '200':
+          description: Source metadata
+  /news/latest:
+    get:
+      summary: Latest persisted articles
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - in: query
+          name: category
+          schema: { type: string }
+        - in: query
+          name: source
+          schema: { type: string }
+      responses:
+        '200': { description: Paginated article records }
+        '400': { description: Invalid query parameters }
+  /news/search:
+    get:
+      summary: Search persisted article metadata
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 200 }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200': { description: Matching article records }
+        '400': { description: Invalid search query }
+  /news/category/{category}:
+    get:
+      summary: Articles matching a stored category
+      parameters:
+        - in: path
+          name: category
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: Paginated category feed }
+  /news/source/{sourceId}:
+    get:
+      summary: Articles from a publisher or collector
+      parameters:
+        - in: path
+          name: sourceId
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: Paginated source feed }
+  /news/{articleId}:
+    get:
+      summary: Retrieve one canonical article
+      parameters:
+        - in: path
+          name: articleId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Article record }
+        '404': { description: Article not found }
+  /stories:
+    get:
+      summary: Persisted event-level story clusters
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - in: query
+          name: q
+          schema: { type: string, minLength: 2, maxLength: 200 }
+        - in: query
+          name: source
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+      responses:
+        '200': { description: Paginated story records }
+  /stories/{storyId}:
+    get:
+      summary: Retrieve a story by cluster ID or document ID
+      parameters:
+        - in: path
+          name: storyId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Story and persisted membership }
+        '404': { description: Story not found }
+  /stories/{storyId}/articles:
+    get:
+      summary: Articles assigned to a story
+      parameters:
+        - in: path
+          name: storyId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Story articles }
+  /stories/{storyId}/timeline:
+    get:
+      summary: Chronological article publication timeline
+      parameters:
+        - in: path
+          name: storyId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Story timeline }
+  /stories/{storyId}/sources:
+    get:
+      summary: Distinct publishers represented in a story
+      parameters:
+        - in: path
+          name: storyId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Story publisher list }
+components:
+  parameters:
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    From:
+      in: query
+      name: from
+      schema: { type: string, format: date-time }
+    To:
+      in: query
+      name: to
+      schema: { type: string, format: date-time }
