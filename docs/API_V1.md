@@ -40,6 +40,10 @@ Successful list responses use `data` and `meta` with request ID, generation time
 
 Errors use `error.code`, `error.message` and `error.requestId`. Invalid pagination/date/search inputs return HTTP 400; missing resources return 404; unexpected database errors return a generic 500 response without stack traces or database details.
 
+## Authentication and quotas
+
+Send `x-api-key: tn_live_...` on versioned read requests. Keys are scoped to news, story and source reads and have configurable per-minute, daily and monthly limits. Invalid or revoked keys return 401, insufficient scopes return 403, and exhausted quotas return 429 with `Retry-After`. In production, API-key authentication is required by default. Health and version endpoints remain public and minimal.
+
 ## Caching
 
 Read endpoints return a short public HTTP cache lifetime of 30 seconds with up to 60 seconds of stale-while-revalidate. Cache keys are the full request URLs, so query filters and pagination remain isolated. Health and version responses are not cached. This is an HTTP cache policy, not a claim that a shared Redis cache has been implemented.
