@@ -15,6 +15,7 @@ const feedRouter = require('./routes/news/feed.routes');
 const articleRouter = require('./routes/news/articles.routes');
 const newsRouter = require('./routes/news/news.routes');
 const operationsRouter = require('./routes/operations.routes');
+const v1Router = require('./routes/v1.routes');
 const { startSourcePolling, stopSourcePolling, getDistributedSourcePollingStatus } = require('./services/collection/sourcePollingService');
 
 if (cluster.isPrimary) {
@@ -60,6 +61,7 @@ if (cluster.isPrimary) {
   app.use('/api/articles', articleRouter);
   app.use('/api/news-feed', newsRouter);
   app.use('/api/operations', operationsRouter);
+  app.use('/api/v1', v1Router);
 
   app.get('/health/live', (req, res) => res.status(200).json({ status: 'alive', pid: process.pid }));
   app.get('/health/ready', async (req, res) => {
