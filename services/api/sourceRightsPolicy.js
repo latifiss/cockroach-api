@@ -36,16 +36,20 @@ function getRightsCoverage() {
   return summary;
 }
 
+function isPermissionApproved(rights) {
+  return ['licensed', 'permitted'].includes(rights.permission_status) && rights.redistribution_allowed === true;
+}
+
 function applySourceRights(article) {
   if (!article || typeof article !== 'object') return article;
   const rights = getArticleRights(article);
   const safe = { ...article };
-  if (!rights.excerpt_allowed && !rights.full_text_allowed) {
+  if (!isPermissionApproved(rights) || (!rights.excerpt_allowed && !rights.full_text_allowed)) {
     delete safe.description;
     delete safe.meta_description;
     delete safe.content;
   }
-  if (!rights.image_reuse_allowed) {
+  if (!isPermissionApproved(rights) || !rights.image_reuse_allowed) {
     delete safe.image_url;
     safe.has_image = false;
   }
@@ -56,4 +60,4 @@ function applySourceRightsToList(articles) {
   return Array.isArray(articles) ? articles.map(applySourceRights) : [];
 }
 
-module.exports = { getArticleRights, getRightsCoverage, applySourceRights, applySourceRightsToList };
+module.exports = { getArticleRights, getRightsCoverage, isPermissionApproved, applySourceRights, applySourceRightsToList };
