@@ -2,6 +2,7 @@ const router = require('express').Router();
 const news = require('../controllers/api/v1News.controller');
 const stories = require('../controllers/api/v1Stories.controller');
 const sources = require('../controllers/api/v1Sources.controller');
+const health = require('../controllers/api/v1Health.controller');
 
 router.get('/news/latest', news.getLatestNews);
 router.get('/news/search', news.searchNews);
@@ -16,6 +17,7 @@ router.get('/stories/:storyId/sources', stories.getStorySources);
 router.get('/stories/:storyId', stories.getStory);
 
 router.get('/sources', sources.listSources);
+router.get('/health', health.getHealth);
 router.get('/version', (req, res) => res.json({ data: { apiVersion: 'v1', service: 'thenewsapi' }, meta: { generatedAt: new Date().toISOString() } }));
 
 module.exports = router;
