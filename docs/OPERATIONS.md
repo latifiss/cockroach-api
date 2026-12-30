@@ -48,6 +48,8 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /api/operations/source-policies` | Review status and rights metadata for configured publishers |
+| `PUT /api/operations/sources/:sourceId/policy` | Record or update publisher permission and licensing review |
 | `GET /api/operations/api-clients` | List API clients without secret hashes |
 | `POST /api/operations/api-clients` | Create a client and reveal its API key once |
 | `POST /api/operations/api-clients/:clientId/rotate` | Rotate a client key and invalidate the previous key |
@@ -74,6 +76,8 @@ Webhook subscriptions are managed with an API key carrying the `webhooks:manage`
 RSS adapters using `rss-parser.parseURL` are routed through the shared HTTP transport. It sends ETag and Last-Modified validators, reuses the cached response body for HTTP 304, limits response size and time, disables automatic redirects, validates every redirect, rejects non-HTTP schemes and embedded URL credentials, blocks private/reserved DNS destinations, pins the resolved address for the request, and uses a descriptive User-Agent. Cached feed bodies and validators expire after `SOURCE_HTTP_CACHE_RETENTION_DAYS`. The transport applies to the RSS parser URL path; custom adapters that use their own HTTP clients must use the shared transport or implement equivalent controls before they are considered compliant.
 
 ## Publisher rights and permissions
+
+Rights reviews are stored in the `source_policies` collection. Operations users can inspect configured sources with `GET /api/operations/source-policies` and record a review with `PUT /api/operations/sources/:sourceId/policy`. The policy records acquisition method, permission status, license and terms URL, attribution, separate headline/excerpt/full-text/image permissions, redistribution permission, retention days, reviewer and review-due date. `unverified`, `restricted` and `blocked` sources cannot be granted content permissions. The public source directory exposes reviewed rights fields but not internal review notes.
 
 Each configured source exposes an explicit rights record: acquisition method, permission status, license/terms URL, attribution, redistribution, excerpt, full-text and image permissions, retention limit and review timestamp. Unreviewed sources default to `permission_status: unverified` and all redistribution/content permissions false. Do not interpret a public RSS endpoint as permission to republish its content. Review publisher terms and record the actual permissions before enabling redistribution. The current registry defaults are intentionally conservative; source-by-source legal review remains a required operational task.
 
