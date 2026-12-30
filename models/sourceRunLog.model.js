@@ -8,7 +8,7 @@ const sourceRunLogSchema = new mongoose.Schema({
   domain_url: { type: String, default: '' },
   source_category: { type: String, default: 'News' },
   status: { type: String, enum: ['succeeded', 'partial', 'failed'], required: true },
-  stage: { type: String, enum: ['collection', 'normalization', 'persistence'], default: 'collection' },
+  stage: { type: String, enum: ['collection', 'normalization', 'persistence', 'completed'], default: 'collection' },
   attempts: { type: Number, required: true, min: 1 },
   retry_count: { type: Number, default: 0, min: 0 },
   fetched_count: { type: Number, default: 0, min: 0 },
