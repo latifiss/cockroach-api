@@ -21,6 +21,7 @@
 | INTELLIGENCE_LOOKBACK_HOURS | 6 | Recent article lookback used by incremental story processing |
 | INTELLIGENCE_ARTICLE_LIMIT | 1000 | Maximum article candidates loaded per intelligence batch |
 | SOURCE_RUN_LOG_RETENTION_DAYS | 3 | Detailed per-source run log retention |
+| SOURCE_CHECK_REQUEST_RETENTION_DAYS | 3 | Manual source check request retention |
 | OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
 
 Set a long, random `OPS_API_TOKEN` before exposing operations routes. When it is not configured, operations routes return 404 rather than exposing operational data.
@@ -37,6 +38,8 @@ All endpoints below require `Authorization: Bearer <OPS_API_TOKEN>`.
 | `GET /api/operations/sources/failures` | Degraded and failing sources |
 | `GET /api/operations/sources/history?sourceId=...&status=failed` | Paginated source attempt history |
 | `GET /api/operations/sources/:sourceId` | Current source status and latest ten attempts |
+| `POST /api/operations/sources/:sourceId/check` | Queue an immediate publisher recheck in the leased worker |
+| `GET /api/operations/source-checks/:requestId` | Read the queued check status and resulting source run |
 | `GET /api/operations/collections` | Legacy batch collection-run history |
 | `GET /api/operations/collections/:id` | Source outcomes for a legacy collection run |
 
