@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const News = require('../../models/news.model');
-const { applySourceRightsToList } = require('../../services/api/sourceRightsPolicy');
+const { loadSourceRights, getRedistributableSourceIds, buildRedistributableStoryClause, sanitizeArticleForRedistribution } = require('../../services/api/sourceRights');
 const {
   parsePagination,
   escapeRegex,
@@ -36,6 +36,11 @@ async function listStories(req, res) {
   const built = buildStoryFilter(req.query);
   if (built.error) return sendError(res, 400, built.error.code, built.error.message, requestId);
   try {
+    const rights = await loadSourceRights();
+    const allowedSourceIds = getRedistributableSourceIds(rights);
+    if (!allowedSourceIds.length) return sendPage(res, req, [], pagination, 0);
+    const rightsClause = buildRedistributableStoryClause(allowedSourceIds);
+    built.filter.$and = [...(built.filter.$and || []), ...(rightsClause.$and || [rightsClause])];
     const [stories, total] = await Promise.all([
       News.find(built.filter, {
         cluster_id: 1,
@@ -55,9 +60,16 @@ async function listStories(req, res) {
 
 async function findStory(storyId, projection) {
   if (typeof storyId !== 'string' || !storyId.trim() || storyId.length > 200) return null;
-  const byClusterId = await News.findOne({ cluster_id: storyId }, projection || null).maxTimeMS(10000).lean();
+  const rights = await loadSourceRights();
+  const allowedSourceIds = getRedistributableSourceIds(rights);
+  if (!allowedSourceIds.length) return null;
+  const rightsClause = buildRedistributableStoryClause(allowedSourceIds);
+  const filter = { cluster_id: storyId, ...rightsClause };
+  const byClusterId = await News.findOne(filter, projection || null).maxTimeMS(10000).lean();
   if (byClusterId) return byClusterId;
-  if (mongoose.Types.ObjectId.isValid(storyId)) return News.findById(storyId, projection || null).maxTimeMS(10000).lean();
+  if (mongoose.Types.ObjectId.isValid(storyId)) {
+    return News.findOne({ _id: storyId, ...rightsClause }, projection || null).maxTimeMS(10000).lean();
+  }
   return null;
 }
 
@@ -76,14 +88,15 @@ async function getStory(req, res) {
 async function getStoryArticles(req, res) {
   const pagination = parsePagination(req.query);
   if (pagination.error) return sendError(res, 400, pagination.error.code, pagination.error.message, createRequestId(req));
-  const story = await getStoryOrRespond(req, res, { 'articles.article_id': 1, 'articles.title': 1, 'articles.description': 1, 'articles.published_at': 1, 'articles.source_id': 1, 'articles.publisher_id': 1, 'articles.collector_id': 1, 'articles.source_name': 1, 'articles.domain_url': 1, 'articles.source_link': 1, 'articles.canonical_url': 1, 'articles.link': 1, 'articles.image_url': 1, 'articles.categories': 1, 'articles.source_tags': 1 });
+  const story = await getStoryOrRespond(req, res, { 'articles.collector_id': 1, 'articles.article_id': 1, 'articles.title': 1, 'articles.description': 1, 'articles.published_at': 1, 'articles.source_id': 1, 'articles.publisher_id': 1, 'articles.collector_id': 1, 'articles.source_name': 1, 'articles.domain_url': 1, 'articles.source_link': 1, 'articles.canonical_url': 1, 'articles.link': 1, 'articles.image_url': 1, 'articles.categories': 1, 'articles.source_tags': 1 });
   if (!story) return;
-  const articles = [...(story.articles || [])].sort((a, b) => {
+  const rights = await loadSourceRights();
+  const articles = [...(story.articles || [])].map((article) => sanitizeArticleForRedistribution(article, rights)).sort((a, b) => {
     const left = new Date(a.published_at || 0).getTime();
     const right = new Date(b.published_at || 0).getTime();
     return right - left;
   });
-  return sendPage(res, req, applySourceRightsToList(articles.slice(pagination.skip, pagination.skip + pagination.limit)), pagination, articles.length);
+  return sendPage(res, req, articles.slice(pagination.skip, pagination.skip + pagination.limit), pagination, articles.length);
 }
 
 async function getStoryTimeline(req, res) {
