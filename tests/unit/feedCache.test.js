@@ -1,75 +1,148 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const News = require('../../models/news.model');
-const { getNewsFeed, updateNewsCache } = require('../../controllers/news/feed.controller');
+const { getNewsFeed } = require('../../controllers/news/feed.controller');
 
-test('refreshes the feed cache using a projected, batched cursor', async () => {
+function createResponse() {
+  return {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(value) { this.body = value; return value; },
+  };
+}
+
+test('loads only the requested feed page and aggregates totals in MongoDB', async () => {
   const originalFind = News.find;
-  const storedClusters = [
-    {
-      articles: [
-        { article_id: 'article-1', title: ' First headline\n', relevance_score: 8 },
-        { article_id: 'article-2', title: 'Second headline', relevance_score: 6 },
-      ],
-    },
-    {
-      articles: [
-        { article_id: 'article-3', title: 'Third headline', relevance_score: 4 },
-      ],
-    },
-  ];
+  const originalAggregate = News.aggregate;
   const query = {
     sortOptions: null,
+    skipValue: null,
+    limitValue: null,
     maxTimeMs: null,
-    diskUse: false,
     projection: null,
-    batchSize: null,
-    cursorClosed: false,
     sort(value) { this.sortOptions = value; return this; },
+    skip(value) { this.skipValue = value; return this; },
+    limit(value) { this.limitValue = value; return this; },
     maxTimeMS(value) { this.maxTimeMs = value; return this; },
-    allowDiskUse(value) { this.diskUse = value; return this; },
-    lean() { return this; },
-    cursor(options) {
-      this.batchSize = options.batchSize;
-      const rows = storedClusters[Symbol.iterator]();
-      return {
-        async next() { return rows.next(); },
-        async return() { query.cursorClosed = true; return { done: true }; },
-        [Symbol.asyncIterator]() { return this; },
-        async close() { query.cursorClosed = true; },
-      };
-    },
+    lean() { return Promise.resolve([{
+      cluster_id: 'cluster-2',
+      representative_title: 'Stored title',
+      average_relevance: 7,
+      articles: [
+        { article_id: 'article-3', title: ' Third headline\n', relevance_score: 8 },
+        { article_id: 'article-4', title: 'Fourth headline', relevance_score: 6 },
+      ],
+    }]); },
   };
-
+  let aggregationPipeline;
+  let aggregationOptions;
   News.find = (filter, projection) => {
-    query.projection = projection;
     assert.deepEqual(filter, {});
+    query.projection = projection;
     return query;
+  };
+  News.aggregate = (pipeline) => {
+    aggregationPipeline = pipeline;
+    return {
+      option(value) { aggregationOptions = value; return this; },
+      then(resolve, reject) {
+        return Promise.resolve([{
+          total_clusters: 12,
+          total_articles: 31,
+          last_updated: new Date('2026-12-29T10:00:00.000Z'),
+        }]).then(resolve, reject);
+      },
+    };
   };
 
   try {
-    const cache = await updateNewsCache();
-    assert.deepEqual(query.projection, { articles: 1, _id: 0 });
+    const res = createResponse();
+    await getNewsFeed({ query: { page: '3', limit: '5' } }, res);
+
+    assert.deepEqual(query.projection, {
+      cluster_id: 1,
+      articles: 1,
+      representative_title: 1,
+      average_relevance: 1,
+    });
     assert.deepEqual(query.sortOptions, { average_relevance: -1, updatedAt: -1 });
+    assert.equal(query.skipValue, 10);
+    assert.equal(query.limitValue, 5);
     assert.ok(query.maxTimeMs >= 1000);
-    assert.equal(query.diskUse, true);
-    assert.equal(query.batchSize, 100);
-    assert.equal(query.cursorClosed, true);
-    assert.equal(cache.clusters.length, 2);
-    assert.equal(cache.clusters.reduce((sum, cluster) => sum + cluster.length, 0), 3);
-
-    let response;
-    const res = {
-      json(value) { response = value; return value; },
-      status(code) { this.statusCode = code; return this; },
-    };
-    await getNewsFeed({ query: { page: '1', limit: '10' } }, res);
-
-    assert.equal(response.total_clusters, 2);
-    assert.equal(response.total_articles, 3);
-    assert.equal(response.clusters[0].articles[0].title, 'First headline');
-    assert.equal(response.clusters[0].size, 2);
+    assert.deepEqual(aggregationPipeline, [{
+      $group: {
+        _id: null,
+        total_clusters: { $sum: 1 },
+        total_articles: { $sum: { $size: { $ifNull: ['$articles', []] } } },
+        last_updated: { $max: '$updatedAt' },
+      },
+    }]);
+    assert.ok(aggregationOptions.maxTimeMS >= 1000);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.clustered_count, 12);
+    assert.equal(res.body.total_clusters, 12);
+    assert.equal(res.body.total_articles, 31);
+    assert.equal(res.body.page, 3);
+    assert.equal(res.body.per_page, 5);
+    assert.equal(res.body.clusters.length, 1);
+    assert.equal(res.body.clusters[0].cluster_id, 'cluster-2');
+    assert.equal(res.body.clusters[0].size, 2);
+    assert.equal(res.body.clusters[0].articles[0].title, 'Third headline');
   } finally {
     News.find = originalFind;
+    News.aggregate = originalAggregate;
+  }
+});
+
+test('clamps page size and falls back to an empty feed summary', async () => {
+  const originalFind = News.find;
+  const originalAggregate = News.aggregate;
+  let skipValue;
+  let limitValue;
+  News.find = () => ({
+    sort() { return this; },
+    skip(value) { skipValue = value; return this; },
+    limit(value) { limitValue = value; return this; },
+    maxTimeMS() { return this; },
+    lean: async () => [],
+  });
+  News.aggregate = () => Promise.resolve([]);
+
+  try {
+    const res = createResponse();
+    await getNewsFeed({ query: { page: '0', limit: '9999' } }, res);
+    assert.equal(skipValue, 0);
+    assert.equal(limitValue, 200);
+    assert.equal(res.body.page, 1);
+    assert.equal(res.body.per_page, 200);
+    assert.equal(res.body.total_clusters, 0);
+    assert.equal(res.body.total_articles, 0);
+    assert.deepEqual(res.body.clusters, []);
+  } finally {
+    News.find = originalFind;
+    News.aggregate = originalAggregate;
+  }
+});
+
+test('returns a safe server error when the persisted feed query fails', async () => {
+  const originalFind = News.find;
+  const originalAggregate = News.aggregate;
+  News.find = () => ({
+    sort() { return this; },
+    skip() { return this; },
+    limit() { return this; },
+    maxTimeMS() { return this; },
+    lean: async () => { throw new Error('database unavailable'); },
+  });
+  News.aggregate = () => Promise.resolve([]);
+
+  try {
+    const res = createResponse();
+    await getNewsFeed({ query: {} }, res);
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, { error: 'Server error' });
+  } finally {
+    News.find = originalFind;
+    News.aggregate = originalAggregate;
   }
 });
