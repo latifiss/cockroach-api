@@ -51,7 +51,7 @@ function normalizeArticle(article, source = {}) {
   const collectorId = normalizeText(source.collector_id || source.collectorId);
   const sourceName = normalizeText(source.source_name || source.sourceName || article.source_name);
   const url = canonicalizeUrl(article.link || article.url || article.source_link);
-  const urlIdentity = url ? url.replace(/^https?:\/\//i, '//') : '';
+  const urlIdentity = url ? url.replace(/^http:/i, 'https:') : '';
   const titleFingerprint = hash(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
   const identity = url
     ? 'url:' + urlIdentity
