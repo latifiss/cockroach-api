@@ -56,7 +56,7 @@ function validateWebhookUrl(value) {
   return url;
 }
 
-async function createSubscription(clientId, input) {
+async function createSubscription(clientId, input, options = {}) {
   const url = validateWebhookUrl(input.url);
   const resolved = await (options.resolveHost || resolvePublicHost)(url.hostname);
   if (isBlockedAddress(resolved.address)) {
