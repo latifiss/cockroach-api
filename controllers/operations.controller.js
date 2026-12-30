@@ -1,9 +1,11 @@
+const { randomUUID } = require('crypto');
 const CollectionRun = require('../models/collectionRun.model');
 const SourceHealth = require('../models/sourceHealth.model');
 const SchedulerLease = require('../models/schedulerLease.model');
 const { resolveSourceName } = require('../services/collection/sourceRegistry');
 const { sourceRegistry } = require('../services/collection');
 const SourceRunLog = require('../models/sourceRunLog.model');
+const SourceCheckRequest = require('../models/sourceCheckRequest.model');
 const { parsePagination } = require('../services/api/query');
 const { getDistributedSourcePollingStatus } = require('../services/collection/sourcePollingService');
 
@@ -274,6 +276,49 @@ async function getSourceDetail(req, res) {
   }
 }
 
+async function requestSourceCheck(req, res) {
+  const source = sourceRegistry.find((item) => item.id === req.params.sourceId);
+  if (!source) return res.status(404).json({ error: 'Configured source not found' });
+  try {
+    const existing = await SourceCheckRequest.findOne({
+      source_id: source.id,
+      status: { $in: ['pending', 'running'] },
+    }).lean();
+    if (existing) {
+      return res.status(409).json({
+        error: 'A source check is already queued or running',
+        request_id: existing.request_id,
+        status: existing.status,
+      });
+    }
+    const retentionDays = Math.max(1, Number.parseInt(process.env.SOURCE_CHECK_REQUEST_RETENTION_DAYS, 10) || 3);
+    const request = await SourceCheckRequest.create({
+      request_id: randomUUID(),
+      source_id: source.id,
+      source_name: source.name,
+      status: 'pending',
+      requested_at: new Date(),
+      expires_at: new Date(Date.now() + retentionDays * 24 * 60 * 60 * 1000),
+    });
+    return res.status(202).json({
+      data: { request_id: request.request_id, source_id: source.id, status: request.status },
+      meta: { generatedAt: new Date().toISOString() },
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to queue source check' });
+  }
+}
+
+async function getSourceCheckRequest(req, res) {
+  try {
+    const request = await SourceCheckRequest.findOne({ request_id: req.params.requestId }).lean();
+    if (!request) return res.status(404).json({ error: 'Source check request not found' });
+    return res.json({ data: request });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve source check request' });
+  }
+}
+
 async function getSourceRunHistory(req, res) {
   const pagination = parsePagination(req.query);
   if (pagination.error) return res.status(400).json({ error: pagination.error });
@@ -334,6 +379,8 @@ module.exports = {
   getSourceFailures,
   getSourceDetail,
   getSourceRunHistory,
+  requestSourceCheck,
+  getSourceCheckRequest,
   getCollectionRuns,
   getCollectionRun,
   getPipelineStatus,
