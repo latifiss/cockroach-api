@@ -644,6 +644,8 @@ async function persistNewsClustersAppendOnlyUnlocked(News, clusters, options = {
       retryDelayMs: options.retryDelayMs ?? 500,
       ordered: false,
       maxTimeMS: CLUSTER_DB_OPERATION_MAX_TIME_MS,
+      beforeBatch: options.assertLease,
+      beforeAttempt: options.assertLease,
       onRetry: ({ batch, batches, attempt, error }) => options.logger?.warn(
         'Retrying append-only news-cluster batch',
         { batch, batches, retry: attempt, error: error.message }
