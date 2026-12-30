@@ -14,6 +14,11 @@ The application validates these environment variables at startup:
 | COLLECTION_TIMEOUT_MS | 20000 | Per-attempt publisher timeout |
 | COLLECTION_RETRY_ATTEMPTS | 1 | Retry count after a failed attempt |
 | COLLECTION_RETRY_DELAY_MS | 500 | Base retry delay |
+| SOURCE_POLL_INTERVAL_MS | 300000 | Per-source polling interval in milliseconds |
+| INTELLIGENCE_DEBOUNCE_MS | 10000 | Delay for batching newly persisted article IDs before story processing |
+| INTELLIGENCE_LOOKBACK_HOURS | 6 | Recent article lookback used by incremental story processing |
+| INTELLIGENCE_ARTICLE_LIMIT | 1000 | Maximum article candidates loaded per intelligence batch |
+| SOURCE_RUN_LOG_RETENTION_DAYS | 30 | Detailed per-source run log retention |
 | OPS_API_TOKEN | — | Bearer token protecting operational endpoints |
 | SOURCE_RUN_LOG_RETENTION_DAYS | 30 | Retention period for detailed per-source collection attempts |
 
@@ -46,11 +51,13 @@ The active source-polling worker writes one structured run record per source att
 
 ## Pipeline behavior
 
-The scheduler runs the unified collection, canonicalization, persistence and clustering pipeline every 30 minutes (UTC). The legacy latest and clustering job modules now re-export the unified scheduler rather than running independent collectors.
+The active application runtime uses one coordinated source-polling worker protected by a MongoDB lease. Each configured source is polled on its own interval (`SOURCE_POLL_INTERVAL_MS`, default five minutes) with bounded global concurrency. The worker normalizes and persists each successful source independently; one publisher failure does not cancel other sources. The application does not start the legacy cron job modules alongside this worker, because doing so would create a second collection path.
 
-A source failure is isolated from other publishers. Failed attempts are recorded in collection history and source health. A collection run with no successful sources does not overwrite article or cluster data. Empty successful publisher responses are valid and do not delete existing records.
+New and materially changed canonical article IDs are queued for incremental story processing after a short debounce. The worker also performs bounded startup recovery over recently ingested articles using a fixed 24-hour cutoff and stable keyset pages. Story membership persistence is append-only: this pipeline does not detach or replace existing article members.
 
-Canonical latest articles are written with MongoDB bulk upserts keyed by canonical article identity. Clusters are also written with bulk upserts keyed by a deterministic hash of their article identities. The feed cache reads persisted clusters; request handlers do not scrape publishers.
+Every source attempt writes a retained `source_run_logs` record with fetch, validation, duplicate and persistence counts. Current source status is maintained separately in `source_health`. A successful empty publisher response is healthy and does not delete existing article or story records. A source failure is isolated from other publishers.
+
+Canonical latest articles are written with MongoDB bulk upserts keyed by canonical article identity. Story clusters are incrementally persisted from the intelligence queue. Versioned feed handlers read persisted article and story records; request handlers do not scrape publishers.
 
 ## Deployment notes
 
