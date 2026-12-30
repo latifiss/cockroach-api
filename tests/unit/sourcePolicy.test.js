@@ -89,3 +89,32 @@ test('source policy update rejects unknown sources and unsafe terms URLs', async
   }, unsafe);
   assert.equal(unsafe.statusCode, 400);
 });
+
+
+test('source policy update requires review evidence before granting redistribution rights', async () => {
+  const res = response();
+  await updateSourcePolicy({
+    params: { sourceId: sourceRegistry[0].id },
+    body: {
+      permission_status: 'permitted',
+      headline_allowed: true,
+      redistribution_allowed: true,
+    },
+  }, res);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /reviewer and a terms URL or documented review notes/);
+});
+
+test('licensed source policies require an explicit license name', async () => {
+  const res = response();
+  await updateSourcePolicy({
+    params: { sourceId: sourceRegistry[0].id },
+    body: {
+      permission_status: 'licensed',
+      reviewed_by: 'Operations',
+      terms_url: 'https://publisher.example/terms',
+    },
+  }, res);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /license_name is required/);
+});
