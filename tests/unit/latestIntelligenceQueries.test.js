@@ -93,11 +93,47 @@ test('logs startup recovery query counts and shape', async () => {
       { published_at: { $gte: cutoff } },
     ],
   });
-  assert.deepEqual(calls[0].sort, { first_seen_at: -1, published_at: -1 });
+  assert.deepEqual(calls[0].sort, { _id: 1 });
   assert.equal(calls[0].limit, 50);
-  assert.equal(calls[0].select, 'article_id');
+  assert.equal(calls[0].select, 'article_id _id');
   assert.equal(logEvents[1].context.returnedItems, 1);
   assert.equal(logEvents[1].context.requestedItems, 50);
+});
+
+
+test('uses a stable document keyset cursor for later recovery pages', async () => {
+  const calls = [];
+  const logger = { info() {}, error() {} };
+  const cursor = { _id: 'document-100' };
+  const articles = [{ article_id: 'article-101', _id: 'document-101' }];
+  const Latest = createLatestModel({
+    calls,
+    resultsByFilter() { return Promise.resolve(articles); },
+  });
+  const cutoff = new Date('2026-01-01T00:00:00.000Z');
+
+  const result = await findRecentlyIngestedArticles(Latest, {
+    cutoff,
+    limit: 50,
+    cursor,
+    logger,
+  });
+
+  assert.deepEqual(result, articles);
+  assert.deepEqual(calls[0].filter, {
+    $and: [
+      {
+        $or: [
+          { first_seen_at: { $gte: cutoff } },
+          { published_at: { $gte: cutoff } },
+        ],
+      },
+      { _id: { $gt: cursor._id } },
+    ],
+  });
+  assert.deepEqual(calls[0].sort, { _id: 1 });
+  assert.equal(calls[0].limit, 50);
+  assert.equal(calls[0].select, 'article_id _id');
 });
 
 test('logs query failures and propagates them to queue retry handling', async () => {
