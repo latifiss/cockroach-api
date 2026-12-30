@@ -13,6 +13,7 @@ Base path: `/api/v1`
 | GET | `/news/category/:category` | Articles matching a stored category, source tag or source category |
 | GET | `/news/source/:sourceId` | Articles from one publisher/source ID |
 | GET | `/news/:articleId` | One canonical article by stable article ID |
+| GET | `/news/:articleId/related` | Other articles already assigned to the same persisted story |
 
 List endpoints accept `page` (default 1), `limit` (default 20, maximum 100), `from` and `to` (ISO 8601 publication-date bounds). Search additionally requires `q` with 2–200 characters. Query text is treated literally, not as a regular expression.
 
