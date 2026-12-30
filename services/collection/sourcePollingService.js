@@ -314,6 +314,7 @@ async function collectOneSource(source) {
   activePolls += 1;
   scheduleMetricsPublish();
 
+  try {
   const runStartedAt = new Date();
   const runStarted = Date.now();
   const metrics = {
@@ -425,10 +426,12 @@ async function collectOneSource(source) {
     });
   }
 
-  activePolls -= 1;
-  inFlightSources.delete(source.id);
-  scheduleMetricsPublish();
-  drainSourcePollQueue();
+  } finally {
+    activePolls -= 1;
+    inFlightSources.delete(source.id);
+    scheduleMetricsPublish();
+    drainSourcePollQueue();
+  }
 }
 
 
