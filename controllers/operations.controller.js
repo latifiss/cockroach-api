@@ -192,17 +192,17 @@ async function updateSourcePolicy(req, res) {
     }
     update[field] = body[field] === undefined ? field === 'attribution_required' : body[field] === true;
   }
+  if (permissionStatus === 'unverified' || permissionStatus === 'restricted' || permissionStatus === 'blocked') {
+    if (SOURCE_POLICY_BOOLEAN_FIELDS.some((field) => field !== 'attribution_required' && update[field])) {
+      return res.status(400).json({ error: 'Content permissions cannot be enabled for unverified, restricted or blocked sources' });
+    }
+  }
   const contentPermissionRequested = SOURCE_POLICY_BOOLEAN_FIELDS.some((field) => field !== 'attribution_required' && update[field]);
   if (contentPermissionRequested && (!update.reviewed_by || (!update.terms_url && !update.review_notes))) {
     return res.status(400).json({ error: 'Content permissions require a reviewer and a terms URL or documented review notes' });
   }
   if (permissionStatus === 'licensed' && !update.license_name) {
     return res.status(400).json({ error: 'A license_name is required for licensed sources' });
-  }
-  if (permissionStatus === 'unverified' || permissionStatus === 'restricted' || permissionStatus === 'blocked') {
-    if (SOURCE_POLICY_BOOLEAN_FIELDS.some((field) => field !== 'attribution_required' && update[field])) {
-      return res.status(400).json({ error: 'Content permissions cannot be enabled for unverified, restricted or blocked sources' });
-    }
   }
   if (body.content_retention_days !== undefined && body.content_retention_days !== null) {
     if (!Number.isInteger(body.content_retention_days) || body.content_retention_days < 0) {
