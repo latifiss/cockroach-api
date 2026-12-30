@@ -49,21 +49,14 @@ function findRecentlyIngestedArticles(Latest, { cutoff, limit, cursor = null, lo
       { published_at: { $gte: cutoff } },
     ],
   };
-  const cursorFilter = cursor
-    ? {
-      $or: [
-        { article_id: { $gt: cursor.article_id } },
-        { article_id: cursor.article_id, _id: { $gt: cursor._id } },
-      ],
-    }
-    : null;
+  const cursorFilter = cursor ? { _id: { $gt: cursor._id } } : null;
   const filter = cursorFilter
     ? { $and: [dateFilter, cursorFilter] }
     : dateFilter;
 
   return runLatestQuery(logger, 'startup-recovery', limit, () => (
     Latest.find(filter)
-      .sort({ article_id: 1, _id: 1 })
+      .sort({ _id: 1 })
       .limit(limit)
       .select('article_id _id')
       .lean()
