@@ -455,3 +455,43 @@ test('rejects concurrent persistence when another worker owns the membership lea
     (error) => error.code === 'NEWS_CLUSTER_PERSISTENCE_BUSY'
   );
 });
+
+test('stops before the next cluster batch when lease ownership is lost', async () => {
+  let leaseChecks = 0;
+  const writes = [];
+  const model = {
+    find() {
+      return {
+        maxTimeMS() { return this; },
+        limit() { return this; },
+        lean: async () => [],
+      };
+    },
+    async bulkWrite(operations) {
+      writes.push(...operations);
+      return { upsertedCount: operations.length, modifiedCount: 0, matchedCount: 0 };
+    },
+  };
+  await assert.rejects(
+    persistNewsClusters(model, [
+      [article('article-1', 'Infrastructure parliamentary investment')],
+      [article('article-2', 'Semiconductor manufacturing expansion')],
+    ], {
+      skipPersistenceLease: true,
+      embeddingExtractor: embeddingExtractor(),
+      batchSize: 1,
+      candidateBatchSize: 1,
+      assertLease() {
+        leaseChecks += 1;
+        if (leaseChecks === 4) {
+          const error = new Error('lease ownership lost');
+          error.code = 'NEWS_CLUSTER_PERSISTENCE_LEASE_LOST';
+          throw error;
+        }
+      },
+    }),
+    (error) => error.code === 'NEWS_CLUSTER_PERSISTENCE_LEASE_LOST'
+  );
+  assert.equal(writes.length, 1);
+  assert.equal(leaseChecks, 4);
+});
