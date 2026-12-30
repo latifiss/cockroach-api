@@ -39,6 +39,10 @@ Successful list responses use `data` and `meta` with request ID, generation time
 
 Errors use `error.code`, `error.message` and `error.requestId`. Invalid pagination/date/search inputs return HTTP 400; missing resources return 404; unexpected database errors return a generic 500 response without stack traces or database details.
 
+## Caching
+
+Read endpoints return a short public HTTP cache lifetime of 30 seconds with up to 60 seconds of stale-while-revalidate. Cache keys are the full request URLs, so query filters and pagination remain isolated. Health and version responses are not cached. This is an HTTP cache policy, not a claim that a shared Redis cache has been implemented.
+
 ## Delivery boundaries
 
 This first version intentionally serves the persisted canonical `Latest` article collection and persisted `News` story clusters. It does not claim that missing model fields (for example event-country, language, topic IDs, audience scores or source licensing status) are available. Those require the later enrichment and ranking phases. It also does not add public API-key management or webhooks; those remain a separately secured platform milestone.
