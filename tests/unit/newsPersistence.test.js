@@ -483,7 +483,7 @@ test('stops before the next cluster batch when lease ownership is lost', async (
       candidateBatchSize: 1,
       assertLease() {
         leaseChecks += 1;
-        if (leaseChecks === 4) {
+        if (leaseChecks === 6) {
           const error = new Error('lease ownership lost');
           error.code = 'NEWS_CLUSTER_PERSISTENCE_LEASE_LOST';
           throw error;
@@ -493,5 +493,5 @@ test('stops before the next cluster batch when lease ownership is lost', async (
     (error) => error.code === 'NEWS_CLUSTER_PERSISTENCE_LEASE_LOST'
   );
   assert.equal(writes.length, 1);
-  assert.equal(leaseChecks, 4);
+  assert.equal(leaseChecks, 6);
 });
