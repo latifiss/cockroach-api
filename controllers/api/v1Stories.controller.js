@@ -10,15 +10,21 @@ const {
 
 function buildStoryFilter(query) {
   const filter = {};
-  if (query.source) filter.source_ids = String(query.source).trim();
-  if (query.category) filter['articles.source_tags'] = String(query.category).trim();
+  const clauses = [];
+  if (query.source) {
+    const sourceId = String(query.source).trim();
+    clauses.push({ $or: [{ source_ids: sourceId }, { 'articles.source_id': sourceId }, { 'articles.publisher_id': sourceId }, { 'articles.collector_id': sourceId }] });
+  }
+  if (query.category) clauses.push({ 'articles.source_tags': String(query.category).trim() });
   if (query.q) {
     const search = String(query.q).trim();
     if (search.length < 2 || search.length > 200) {
       return { error: { code: 'INVALID_QUERY', message: 'q must contain between 2 and 200 characters.' } };
     }
-    filter.representative_title = new RegExp(escapeRegex(search), 'i');
+    const expression = new RegExp(escapeRegex(search), 'i');
+    clauses.push({ $or: [{ representative_title: expression }, { 'articles.title': expression }] });
   }
+  if (clauses.length) filter.$and = clauses;
   return { filter };
 }
 
