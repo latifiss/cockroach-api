@@ -114,6 +114,7 @@ The versioned read API omits the full `content` field from article responses. It
 3. Run `npm test` in CI before deployment.
 4. Confirm `/health/live` and `/health/ready` after startup.
 5. Verify source health, source history and pipeline state through protected operations endpoints.
+6. Run the read-only deployed delivery smoke test with `NEWS_API_BASE_URL`, `NEWS_API_KEY` (news/stories/sources scopes) and `OPS_API_TOKEN`: `npm run smoke:delivery`. Set `NEWS_WEBHOOK_API_KEY` (with `webhooks:manage`) to include webhook subscription access checks. The smoke test performs GET requests only and does not create or modify records.
 6. Confirm the source-polling lease is active before treating collection as operational.
 
 The existing article and story collections are retained. The changes described here do not perform destructive cleanup, cluster rebuilds or membership rewrites.
