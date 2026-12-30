@@ -6,6 +6,59 @@ info:
 servers:
   - url: http://localhost:5000/api/v1
 paths:
+  /webhooks:
+    get:
+      summary: List client webhook subscriptions
+      responses:
+        '200': { description: Client subscriptions }
+    post:
+      summary: Create a signed webhook subscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri }
+                events: { type: array, items: { type: string, enum: [story.updated] } }
+      responses:
+        '201': { description: Subscription and one-time signing secret }
+        '400': { description: Invalid or unsafe destination }
+  /webhooks/{subscriptionId}:
+    delete:
+      summary: Disable a webhook subscription
+      parameters:
+        - in: path
+          name: subscriptionId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Subscription disabled }
+        '404': { description: Subscription not found }
+  /webhooks/{subscriptionId}/rotate-secret:
+    post:
+      summary: Rotate webhook signing secret
+      parameters:
+        - in: path
+          name: subscriptionId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: New one-time signing secret }
+  /webhooks/{subscriptionId}/deliveries:
+    get:
+      summary: List webhook delivery attempts
+      parameters:
+        - in: path
+          name: subscriptionId
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: Paginated delivery history }
   /version:
     get:
       security: []

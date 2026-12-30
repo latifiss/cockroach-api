@@ -16,7 +16,7 @@ const configuredSourceNames = new Map(sourceRegistry.map(({ id, name }) => [id, 
 const configuredSourceDomains = new Map(sourceRegistry.map(({ id, domain_url }) => [id, domain_url]));
 const configuredSourceCategories = new Map(sourceRegistry.map(({ id, source_category }) => [id, source_category]));
 
-const API_SCOPES = new Set(['news:read', 'stories:read', 'sources:read']);
+const API_SCOPES = new Set(['news:read', 'stories:read', 'sources:read', 'webhooks:manage']);
 
 function createApiKeyValue() {
   return 'tn_live_' + randomBytes(32).toString('base64url');

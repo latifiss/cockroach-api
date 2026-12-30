@@ -5,7 +5,7 @@ const ApiUsage = require('../models/apiUsage.model');
 const DEFAULT_IP_LIMIT = Math.max(1, Number.parseInt(process.env.API_IP_RATE_LIMIT_PER_MINUTE, 10) || 120);
 const API_AUTH_REQUIRED = process.env.API_AUTH_REQUIRED === 'true'
   || (process.env.NODE_ENV === 'production' && process.env.API_AUTH_REQUIRED !== 'false');
-const ALLOWED_SCOPES = new Set(['news:read', 'stories:read', 'sources:read']);
+const ALLOWED_SCOPES = new Set(['news:read', 'stories:read', 'sources:read', 'webhooks:manage']);
 
 function hashValue(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -16,6 +16,7 @@ function getClientIp(req) {
 }
 
 function requiredScope(path) {
+  if (path.startsWith('/webhooks')) return 'webhooks:manage';
   if (path.startsWith('/stories')) return 'stories:read';
   if (path.startsWith('/sources')) return 'sources:read';
   return 'news:read';
