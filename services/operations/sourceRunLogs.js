@@ -3,7 +3,7 @@ const SourceRunLog = require('../../models/sourceRunLog.model');
 const { withMongoPersistence } = require('../../utils/mongoPersistenceLimiter');
 const { isRetryableSourceError } = require('../collection/collectionOrchestrator');
 
-const RETENTION_DAYS = Math.max(1, Number.parseInt(process.env.SOURCE_RUN_LOG_RETENTION_DAYS, 10) || 30);
+const RETENTION_DAYS = Math.max(1, Number.parseInt(process.env.SOURCE_RUN_LOG_RETENTION_DAYS, 10) || 3);
 
 async function persistSourceRunLog(source, result, metrics = {}) {
   const error = metrics.processingError || result.error || null;
