@@ -217,9 +217,14 @@ function installSafeAxiosTransport() {
     }
     const requestUrl = new URL(axios.getUri(config));
     const url = validatePublisherUrl(requestUrl.toString());
-    const resolved = await resolvePublicHost(url.hostname);
+    const transportOptions = config.__publisherTransportOptions || {};
+    const resolved = await (transportOptions.resolveHost || resolvePublicHost)(url.hostname);
+    if (!resolved?.address || isBlockedAddress(resolved.address)) {
+      throw Object.assign(new Error('Publisher URL resolves to a restricted network address'), { code: 'SSRF_BLOCKED' });
+    }
+    const cacheModel = transportOptions.cacheModel || SourceHttpCache;
     const key = cacheKey(url);
-    const cached = await SourceHttpCache.findOne({ cache_key: key }).lean();
+    const cached = await cacheModel.findOne({ cache_key: key }).lean();
     const headers = config.headers || {};
     if (cached?.etag && !headers['If-None-Match'] && !headers['if-none-match']) headers['If-None-Match'] = cached.etag;
     if (cached?.last_modified && !headers['If-Modified-Since'] && !headers['if-modified-since']) headers['If-Modified-Since'] = cached.last_modified;
@@ -246,6 +251,7 @@ function installSafeAxiosTransport() {
       url: sanitizedUrl(url),
       responseType,
       redirectCount: config.__publisherRedirectCount || 0,
+      cacheModel,
     };
     return config;
   });
@@ -274,7 +280,7 @@ function installSafeAxiosTransport() {
         throw Object.assign(new Error('Publisher returned 304 without a cached response body'), { code: 'CACHE_MISS_304' });
       }
       body = Buffer.from(state.cached.body);
-      await SourceHttpCache.updateOne({ cache_key: state.key }, { $set: { fetched_at: new Date() } });
+      await state.cacheModel.updateOne({ cache_key: state.key }, { $set: { fetched_at: new Date() } });
       response.status = 200;
     } else {
       body = Buffer.from(response.data || []);
@@ -285,7 +291,7 @@ function installSafeAxiosTransport() {
       if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
         throw Object.assign(new Error('Publisher response exceeded the configured size limit'), { code: 'RESPONSE_TOO_LARGE' });
       }
-      await SourceHttpCache.updateOne(
+      await state.cacheModel.updateOne(
         { cache_key: state.key },
         {
           $set: {
