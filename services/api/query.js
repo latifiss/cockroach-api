@@ -50,7 +50,9 @@ function parseDateRange(query = {}) {
 }
 
 function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
+}');
 }
 
 function createRequestId(req) {
