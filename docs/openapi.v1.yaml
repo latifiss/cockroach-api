@@ -82,6 +82,19 @@ paths:
         - $ref: '#/components/parameters/Limit'
       responses:
         '200': { description: Paginated source feed }
+  /news/{articleId}/related:
+    get:
+      summary: Related reporting in the same persisted story
+      parameters:
+        - in: path
+          name: articleId
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: Related articles in the same story }
+        '404': { description: Article not found }
   /news/{articleId}:
     get:
       summary: Retrieve one canonical article
