@@ -4,6 +4,7 @@ const { normalizeArticle, deduplicateCanonicalArticles } = require('../articles/
 const { scoreArticlesRelevance } = require('../../utils/articleRelevance');
 const { persistLatestArticles } = require('../articles/latestPersistence');
 const { transitionSourceHealth } = require('../operations/sourceHealth');
+const { persistSourceRunLog } = require('../operations/sourceRunLogs');
 const SourceHealth = require('../../models/sourceHealth.model');
 const Latest = require('../../models/latest.model');
 const News = require('../../models/news.model');
@@ -313,24 +314,48 @@ async function collectOneSource(source) {
   activePolls += 1;
   scheduleMetricsPublish();
 
+  const runStartedAt = new Date();
+  const runStarted = Date.now();
+  const metrics = {
+    validCount: 0,
+    rejectedCount: 0,
+    duplicateCount: 0,
+    newCount: 0,
+    updatedCount: 0,
+    metadataUpdatedCount: 0,
+    unchangedCount: 0,
+    errorStage: 'collection',
+  };
+  let result;
+  let healthResult;
+
   try {
     const config = loadRuntimeConfig();
-    const result = await executeSource(source, {
+    result = await executeSource(source, {
       timeoutMs: config.collectionTimeoutMs,
       retryAttempts: config.collectionRetryAttempts,
       retryDelayMs: config.collectionRetryDelayMs,
     });
+    healthResult = result;
+    metrics.parsedCount = result.articleCount;
 
-    let newArticleCount = 0;
     if (result.status === 'succeeded') {
-      const normalized = deduplicateCanonicalArticles(
-        result.articles
-          .map((article) => normalizeArticle(article, result.source))
-          .filter(Boolean)
-      );
+      metrics.errorStage = 'normalization';
+      const normalizedItems = result.articles
+        .map((article) => normalizeArticle(article, result.source))
+        .filter(Boolean);
+      const normalized = deduplicateCanonicalArticles(normalizedItems);
+      metrics.validCount = normalizedItems.length;
+      metrics.rejectedCount = Math.max(0, result.articleCount - normalizedItems.length);
+      metrics.duplicateCount = Math.max(0, normalizedItems.length - normalized.length);
+
+      metrics.errorStage = 'persistence';
       const scored = scoreArticlesRelevance(normalized);
       const persistence = await persistLatestArticles(scored, { batchSize: 100 });
-      newArticleCount = persistence.upserted;
+      metrics.newCount = persistence.newArticleIds.length;
+      metrics.updatedCount = persistence.modified;
+      metrics.metadataUpdatedCount = persistence.metadataUpdated;
+      metrics.unchangedCount = persistence.unchanged;
       if (persistence.intelligenceArticleIds.length) {
         scheduleIntelligence(persistence.intelligenceArticleIds);
       }
@@ -338,11 +363,14 @@ async function collectOneSource(source) {
         source: source.name,
         status: result.status,
         fetched: result.articleCount,
-        newArticles: newArticleCount,
-        updatedArticles: persistence.modified,
+        valid: metrics.validCount,
+        rejected: metrics.rejectedCount,
+        duplicates: metrics.duplicateCount,
+        newArticles: metrics.newCount,
+        updatedArticles: metrics.updatedCount,
         materiallyChangedArticles: persistence.materiallyChangedArticleIds.length,
-        metadataUpdatedArticles: persistence.metadataUpdated,
-        unchangedArticles: persistence.unchanged,
+        metadataUpdatedArticles: metrics.metadataUpdatedCount,
+        unchangedArticles: metrics.unchangedCount,
         durationMs: result.durationMs,
       });
     } else {
@@ -353,28 +381,54 @@ async function collectOneSource(source) {
         durationMs: result.durationMs,
       });
     }
-
-    await persistSourceHealth(source, result, newArticleCount);
   } catch (error) {
-    logger.error('Publisher collection or processing failed', { source: source.name, error });
-    const failedResult = {
-      sourceId: source.id,
-      sourceName: source.name,
-      status: 'failed',
-      completedAt: new Date(),
-      durationMs: null,
-      articleCount: 0,
-      error: { code: error.code || 'SOURCE_PROCESSING_FAILED', message: error.message },
+    metrics.processingError = {
+      code: error.code || 'SOURCE_PROCESSING_FAILED',
+      message: error.message || 'Source processing failed',
     };
-    await persistSourceHealth(source, failedResult, 0).catch((healthError) => {
-      logger.error('Publisher health update failed', { source: source.name, error: healthError });
+    logger.error('Publisher collection or processing failed', {
+      source: source.name,
+      stage: metrics.errorStage,
+      error,
     });
-  } finally {
-    activePolls -= 1;
-    inFlightSources.delete(source.id);
-    scheduleMetricsPublish();
-    drainSourcePollQueue();
+    if (!result) {
+      result = {
+        sourceId: source.id,
+        sourceName: source.name,
+        domain_url: source.domain_url,
+        source_category: source.source_category,
+        status: 'failed',
+        attempts: 1,
+        startedAt: runStartedAt,
+        completedAt: new Date(),
+        durationMs: Date.now() - runStarted,
+        articleCount: 0,
+        error: metrics.processingError,
+      };
+      healthResult = result;
+    }
   }
+
+  if (healthResult) {
+    await persistSourceHealth(source, healthResult, metrics.newCount).catch((error) => {
+      logger.error('Publisher health update failed', { source: source.name, error });
+    });
+  }
+  if (result) {
+    const logResult = {
+      ...result,
+      completedAt: new Date(),
+      durationMs: Date.now() - runStarted,
+    };
+    await persistSourceRunLog(source, logResult, metrics).catch((error) => {
+      logger.error('Publisher collection run log persistence failed', { source: source.name, error });
+    });
+  }
+
+  activePolls -= 1;
+  inFlightSources.delete(source.id);
+  scheduleMetricsPublish();
+  drainSourcePollQueue();
 }
 
 
