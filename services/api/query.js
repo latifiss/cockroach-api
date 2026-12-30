@@ -25,12 +25,14 @@ function parsePagination(query = {}) {
 
 function parseDate(value, field) {
   if (value === undefined || value === '') return { value: null };
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) {
     return { error: { code: 'INVALID_DATE', message: field + ' must be an ISO 8601 date.' } };
   }
   const date = new Date(value);
   const dateOnly = new Date(value.slice(0, 10) + 'T00:00:00.000Z');
-  if (Number.isNaN(date.getTime()) || Number.isNaN(dateOnly.getTime()) || dateOnly.toISOString().slice(0, 10) !== value.slice(0, 10)) return { error: { code: 'INVALID_DATE', message: field + ' must be a valid ISO 8601 date.' } };
+  if (Number.isNaN(date.getTime()) || Number.isNaN(dateOnly.getTime()) || dateOnly.toISOString().slice(0, 10) !== value.slice(0, 10)) {
+    return { error: { code: 'INVALID_DATE', message: field + ' must be a valid ISO 8601 date.' } };
+  }
   return { value: date };
 }
 
