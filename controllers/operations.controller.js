@@ -15,6 +15,98 @@ const configuredSourceNames = new Map(sourceRegistry.map(({ id, name }) => [id, 
 const configuredSourceDomains = new Map(sourceRegistry.map(({ id, domain_url }) => [id, domain_url]));
 const configuredSourceCategories = new Map(sourceRegistry.map(({ id, source_category }) => [id, source_category]));
 
+const SOURCE_ACQUISITION_METHODS = new Set(['unknown', 'rss_feed', 'atom_feed', 'licensed_api', 'public_dataset', 'permitted_html']);
+const SOURCE_PERMISSION_STATUSES = new Set(['unverified', 'permitted', 'licensed', 'restricted', 'blocked']);
+const SOURCE_POLICY_BOOLEAN_FIELDS = [
+  'attribution_required',
+  'headline_allowed',
+  'excerpt_allowed',
+  'full_text_allowed',
+  'image_reuse_allowed',
+  'redistribution_allowed',
+];
+
+async function getSourcePolicies(req, res) {
+  try {
+    const policies = await SourcePolicy.find().sort({ source_name: 1 }).lean();
+    const byId = new Map(policies.map((policy) => [policy.source_id, policy]));
+    const data = sourceRegistry.map((source) => ({
+      source_id: source.id,
+      source_name: source.name,
+      ...source.source_rights,
+      ...(byId.get(source.id) || {}),
+    }));
+    return res.json({ data, meta: { total: data.length, reviewed: policies.length } });
+  } catch {
+    return res.status(500).json({ error: 'Failed to retrieve source policies' });
+  }
+}
+
+async function updateSourcePolicy(req, res) {
+  const source = sourceRegistry.find((item) => item.id === req.params.sourceId);
+  if (!source) return res.status(404).json({ error: 'Configured source not found' });
+  const body = req.body || {};
+  const acquisitionMethod = body.acquisition_method ?? 'unknown';
+  const permissionStatus = body.permission_status ?? 'unverified';
+  if (!SOURCE_ACQUISITION_METHODS.has(acquisitionMethod) || !SOURCE_PERMISSION_STATUSES.has(permissionStatus)) {
+    return res.status(400).json({ error: 'Invalid acquisition_method or permission_status' });
+  }
+  const update = {
+    source_id: source.id,
+    source_name: source.name,
+    acquisition_method: acquisitionMethod,
+    permission_status: permissionStatus,
+    license_name: body.license_name ? String(body.license_name).trim().slice(0, 200) : null,
+    terms_url: body.terms_url || null,
+    attribution_required: body.attribution_required !== false,
+    reviewed_by: body.reviewed_by ? String(body.reviewed_by).trim().slice(0, 120) : null,
+    review_notes: body.review_notes ? String(body.review_notes).trim().slice(0, 2000) : null,
+    reviewed_at: new Date(),
+    review_due_at: null,
+  };
+  if (update.terms_url) {
+    try {
+      const url = new URL(update.terms_url);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid terms URL');
+      update.terms_url = url.toString();
+    } catch {
+      return res.status(400).json({ error: 'terms_url must be a valid HTTP(S) URL' });
+    }
+  }
+  for (const field of SOURCE_POLICY_BOOLEAN_FIELDS) {
+    if (body[field] !== undefined && typeof body[field] !== 'boolean') {
+      return res.status(400).json({ error: field + ' must be a boolean' });
+    }
+    update[field] = body[field] === true;
+  }
+  if (permissionStatus === 'unverified' || permissionStatus === 'restricted' || permissionStatus === 'blocked') {
+    if (SOURCE_POLICY_BOOLEAN_FIELDS.some((field) => field !== 'attribution_required' && update[field])) {
+      return res.status(400).json({ error: 'Content permissions cannot be enabled for unverified, restricted or blocked sources' });
+    }
+  }
+  if (body.content_retention_days !== undefined && body.content_retention_days !== null) {
+    if (!Number.isInteger(body.content_retention_days) || body.content_retention_days < 0) {
+      return res.status(400).json({ error: 'content_retention_days must be a non-negative integer or null' });
+    }
+    update.content_retention_days = body.content_retention_days;
+  }
+  if (body.review_due_at) {
+    const date = new Date(body.review_due_at);
+    if (!Number.isFinite(date.getTime()) || date <= new Date()) return res.status(400).json({ error: 'review_due_at must be a future date' });
+    update.review_due_at = date;
+  }
+  try {
+    const policy = await SourcePolicy.findOneAndUpdate(
+      { source_id: source.id },
+      { $set: update },
+      { new: true, upsert: true, runValidators: true }
+    ).lean();
+    return res.json({ data: policy });
+  } catch {
+    return res.status(500).json({ error: 'Failed to update source policy' });
+  }
+}
+
 function authorizeOperations(req, res, next) {
   const token = process.env.OPS_API_TOKEN;
   if (!token) return res.status(404).json({ error: 'Not found' });
