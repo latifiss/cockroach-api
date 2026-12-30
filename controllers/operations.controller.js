@@ -92,12 +92,20 @@ async function getPipelineHealth(req, res) {
       getDistributedSourcePollingStatus(),
     ]);
     const latestRun = runs[0] || null;
-    const status = getPipelineStatus(latestRun, now);
+    const recordedStatus = getPipelineStatus(latestRun, now);
+    const status = sourcePolling.leaseActive
+      ? sourcePolling.intelligenceStage === 'error'
+        ? 'failing'
+        : sourcePolling.intelligenceStage && sourcePolling.intelligenceStage !== 'idle'
+          ? 'running'
+          : 'healthy'
+      : recordedStatus;
 
     return res.json({
       status,
       checked_at: now,
       stale_after_ms: PIPELINE_STALE_AFTER_MS,
+      recorded_pipeline_status: recordedStatus,
       last_run: latestRun ? serializePipelineRun(latestRun, now) : null,
       scheduler_lease: serializeLease(lease, now),
       source_polling: {
