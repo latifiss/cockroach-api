@@ -210,5 +210,5 @@ test('excludes missing and blank article identities from startup recovery pages'
     logger: { info() {}, error() {} },
   });
 
-  assert.deepEqual(calls[0].filter.article_id, { $type: 'string', $regex: '\\\\S' });
+  assert.deepEqual(calls[0].filter.article_id, { $type: 'string', $regex: '\\S' });
 });
