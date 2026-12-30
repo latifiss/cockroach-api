@@ -79,6 +79,7 @@ test('executeSource retries transient server failures and succeeds', async () =>
 });
 
 test('retry policy distinguishes transient and permanent HTTP failures', () => {
+  assert.equal(isRetryableSourceError({ code: 'HTTP_408' }), true);
   assert.equal(isRetryableSourceError({ code: 'HTTP_429' }), true);
   assert.equal(isRetryableSourceError({ code: 'HTTP_503' }), true);
   assert.equal(isRetryableSourceError({ code: 'HTTP_403' }), false);
